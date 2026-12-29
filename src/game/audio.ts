@@ -2,11 +2,13 @@ import { AUDIO_PATHS, type FlowerType, type RunnerId } from './types';
 
 /**
  * Hybrid HTMLAudio + Web Audio engine for Hoamind - Wind Runners.
- * - Background music: wings.mp3 (looped low bed, respects MUSIC ON/OFF & tab visibility)
- * - Flight activation SFX: shoot.mp3 (debounced/cooldown so rapid taps never stack or clip)
+ * - Background music: wings.mp3 (forced ON on initial home screen load, looped low bed,
+ *   starts on the very first user gesture, respects manual MUSIC ON/OFF & tab visibility)
+ * - Flight/glider activation SFX: delta.mp3 (decoded Web Audio buffer with clean cooldown/debounce
+ *   and smooth crossfade/release so rapid taps never clip or overlap harshly)
  * - Magic beam salvo SFX: shoot1.mp3 (subtle pitch/gain variance per salvo)
- * - Cohesive procedural Web Audio SFX routed through a dynamics compressor limiter so every
- *   action, toggle, popup, pickup, and impact cuts crisply above the soundtrack without clipping.
+ * - Crisp Web Audio cues for UI clicks, toggles, popups, character select, pickups & impacts,
+ *   all routed through a dynamics compressor limiter so SFX cuts cleanly above the music.
  */
 class GameAudio {
   private ctx: AudioContext | null = null;
@@ -17,21 +19,25 @@ class GameAudio {
   private tabHidden = false;
   private userUnlocked = false;
 
-  // Real uploaded background music track (wings.mp3) — lowered bed so SFX pops clearly
+  // Real uploaded background music track (wings.mp3) — lowered bed so SFX cuts clearly
   private musicEl: HTMLAudioElement | null = null;
   private readonly MUSIC_VOL_FULL = 0.18;
   private readonly MUSIC_VOL_DUCK = 0.07;
 
-  // Decoded Web Audio buffers for zero-latency SFX playback (shoot.mp3 & shoot1.mp3)
-  private flightBuffer: AudioBuffer | null = null;
+  // Decoded Web Audio buffers for zero-latency SFX playback (delta.mp3 & shoot1.mp3)
+  private deltaBuffer: AudioBuffer | null = null;
   private shootBuffer: AudioBuffer | null = null;
   private buffersLoading = false;
-  private lastFlightMs = 0;
-  private readonly FLIGHT_COOLDOWN_MS = 190;
-  private activeFlightSource: AudioBufferSourceNode | null = null;
-  private activeFlightGain: GainNode | null = null;
 
-  // Continuous filtered wind layer for responsive glide feel
+  // Clean cooldown/debounce & active voice tracking for delta.mp3
+  private lastDeltaMs = 0;
+  private readonly DELTA_COOLDOWN_MS = 180;
+  private activeDeltaSource: AudioBufferSourceNode | null = null;
+  private activeDeltaGain: GainNode | null = null;
+  private wasHoldingInAir = false;
+
+  // Reusable noise buffer for subtle gliding wind bed
+  private noiseBuffer: AudioBuffer | null = null;
   private windSource: AudioBufferSourceNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
@@ -66,6 +72,10 @@ class GameAudio {
         });
       }
     }
+  }
+
+  public isMusicPlaying(): boolean {
+    return !!this.musicEl && !this.musicEl.paused;
   }
 
   public setMusicEnabled(enabled: boolean): void {
@@ -122,6 +132,27 @@ class GameAudio {
     return this.sfxBus;
   }
 
+  private ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const len = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.029;
+      b1 = 0.985 * b1 + white * 0.032;
+      b2 = 0.950 * b2 + white * 0.048;
+      data[i] = (b0 + b1 + b2 + white * 0.08) * 0.45;
+    }
+    this.noiseBuffer = buffer;
+    return buffer;
+  }
+
   private loadSfxBuffers(): void {
     if (!this.ctx || this.buffersLoading) return;
     this.buffersLoading = true;
@@ -129,7 +160,7 @@ class GameAudio {
     const loadOne = async (url: string): Promise<AudioBuffer | null> => {
       try {
         const res = await fetch(url);
-        if (!res.ok) return null;
+        if (!res.ok || !this.ctx) return null;
         const arr = await res.arrayBuffer();
         if (!this.ctx) return null;
         return await this.ctx.decodeAudioData(arr);
@@ -139,10 +170,10 @@ class GameAudio {
     };
 
     void Promise.all([
-      loadOne(AUDIO_PATHS.sfxFlight),
+      loadOne(AUDIO_PATHS.sfxDelta),
       loadOne(AUDIO_PATHS.sfxShoot1),
-    ]).then(([flight, shoot]) => {
-      this.flightBuffer = flight;
+    ]).then(([delta, shoot]) => {
+      this.deltaBuffer = delta;
       this.shootBuffer = shoot;
     });
   }
@@ -185,23 +216,8 @@ class GameAudio {
     if (!graph || this.windRunning) return;
     const { ctx, bus } = graph;
     try {
-      const sampleRate = ctx.sampleRate;
-      const len = sampleRate * 2;
-      const buffer = ctx.createBuffer(1, len, sampleRate);
-      const data = buffer.getChannelData(0);
-      let b0 = 0;
-      let b1 = 0;
-      let b2 = 0;
-      for (let i = 0; i < len; i++) {
-        const white = Math.random() * 2 - 1;
-        b0 = 0.997 * b0 + white * 0.029;
-        b1 = 0.985 * b1 + white * 0.032;
-        b2 = 0.950 * b2 + white * 0.048;
-        data[i] = (b0 + b1 + b2 + white * 0.08) * 0.45;
-      }
-
       const source = ctx.createBufferSource();
-      source.buffer = buffer;
+      source.buffer = this.ensureNoiseBuffer(ctx);
       source.loop = true;
 
       const filter = ctx.createBiquadFilter();
@@ -231,43 +247,111 @@ class GameAudio {
     const now = this.ctx.currentTime;
 
     if (!active || this.tabHidden) {
-      this.windGain.gain.setTargetAtTime(0.0001, now, 0.08);
+      this.windGain.gain.setTargetAtTime(0.0001, now, 0.07);
+      this.fadeDeltaVoice(0.05);
+      this.wasHoldingInAir = false;
       return;
     }
 
     const speedFactor = Math.min(1, Math.abs(vy) / 480);
     if (onGround) {
-      this.windGain.gain.setTargetAtTime(0.020, now, 0.12);
+      this.windGain.gain.setTargetAtTime(0.018, now, 0.10);
       this.windFilter.frequency.setTargetAtTime(320, now, 0.12);
       this.windFilter.Q.setTargetAtTime(0.7, now, 0.1);
+      if (this.wasHoldingInAir) {
+        this.fadeDeltaVoice(0.08);
+      }
+      this.wasHoldingInAir = false;
     } else if (holding) {
-      this.windGain.gain.setTargetAtTime(0.068 + speedFactor * 0.045, now, 0.05);
-      this.windFilter.frequency.setTargetAtTime(680 + speedFactor * 480, now, 0.06);
-      this.windFilter.Q.setTargetAtTime(1.3, now, 0.06);
+      this.windGain.gain.setTargetAtTime(0.048 + speedFactor * 0.032, now, 0.05);
+      this.windFilter.frequency.setTargetAtTime(640 + speedFactor * 420, now, 0.06);
+      this.windFilter.Q.setTargetAtTime(1.1, now, 0.06);
+      this.wasHoldingInAir = true;
     } else {
-      this.windGain.gain.setTargetAtTime(0.040 + speedFactor * 0.035, now, 0.08);
+      // Gently let delta.mp3 tail breathe as the glider softens into descent
+      this.windGain.gain.setTargetAtTime(0.036 + speedFactor * 0.028, now, 0.08);
       this.windFilter.frequency.setTargetAtTime(420 + speedFactor * 240, now, 0.08);
       this.windFilter.Q.setTargetAtTime(1.0, now, 0.08);
+      if (this.wasHoldingInAir && this.activeDeltaGain) {
+        try {
+          this.activeDeltaGain.gain.setTargetAtTime(0.28, now, 0.12);
+        } catch {
+          // Ignore already-stopped node
+        }
+      }
+      this.wasHoldingInAir = false;
     }
+  }
+
+  private fadeDeltaVoice(tau = 0.03): void {
+    if (this.activeDeltaGain && this.ctx) {
+      const src = this.activeDeltaSource;
+      const g = this.activeDeltaGain;
+      try {
+        const now = this.ctx.currentTime;
+        g.gain.cancelScheduledValues(now);
+        g.gain.setTargetAtTime(0.0001, now, tau);
+        if (src) {
+          src.stop(now + Math.max(0.08, tau * 4));
+        }
+      } catch {
+        // Ignore already-stopped node
+      }
+    }
+    this.activeDeltaSource = null;
+    this.activeDeltaGain = null;
   }
 
   public stopWind(): void {
     if (this.ctx && this.windGain) {
       this.windGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
     }
-    this.stopFlightFade();
+    this.fadeDeltaVoice(0.04);
+    this.wasHoldingInAir = false;
   }
 
-  private stopFlightFade(): void {
-    if (this.activeFlightGain && this.ctx) {
-      try {
-        this.activeFlightGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04);
-      } catch {
-        // Ignore already-stopped node
-      }
+  /**
+   * Real uploaded hang-glider / flight activation SFX: delta.mp3
+   * Includes clean 180ms cooldown/debounce and smooth fade-out replacement so rapid taps
+   * never clip or overlap harshly.
+   */
+  public playWingLift(): void {
+    const nowMs = performance.now();
+    if (nowMs - this.lastDeltaMs < this.DELTA_COOLDOWN_MS) return;
+    this.lastDeltaMs = nowMs;
+
+    const graph = this.getContext();
+    if (!graph || !this.deltaBuffer) return;
+    const { ctx, bus } = graph;
+
+    try {
+      // Smoothly attenuate any active delta voice before triggering a fresh burst
+      this.fadeDeltaVoice(0.025);
+
+      const now = ctx.currentTime;
+      const src = ctx.createBufferSource();
+      src.buffer = this.deltaBuffer;
+      src.playbackRate.value = 0.97 + Math.random() * 0.07;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.74, now + 0.014);
+
+      src.connect(gain);
+      gain.connect(bus);
+      src.start(now);
+
+      this.activeDeltaSource = src;
+      this.activeDeltaGain = gain;
+      src.onended = () => {
+        if (this.activeDeltaSource === src) {
+          this.activeDeltaSource = null;
+          this.activeDeltaGain = null;
+        }
+      };
+    } catch {
+      // Ignore transient Web Audio error
     }
-    this.activeFlightSource = null;
-    this.activeFlightGain = null;
   }
 
   public playCountdownTick(step: 3 | 2 | 1 | 0): void {
@@ -434,65 +518,6 @@ class GameAudio {
     osc.stop(now + 0.2);
   }
 
-  /**
-   * Real uploaded hang-glider / flight activation SFX: shoot.mp3
-   * Includes strict 190ms cooldown/debounce and cleanly replaces any prior activation to prevent clipping.
-   */
-  public playWingLift(): void {
-    const nowMs = performance.now();
-    if (nowMs - this.lastFlightMs < this.FLIGHT_COOLDOWN_MS) return;
-    this.lastFlightMs = nowMs;
-
-    const graph = this.getContext();
-    if (!graph) return;
-    const { ctx, bus } = graph;
-
-    if (this.flightBuffer) {
-      try {
-        if (this.activeFlightGain && this.activeFlightSource) {
-          this.activeFlightGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.025);
-        }
-
-        const src = ctx.createBufferSource();
-        src.buffer = this.flightBuffer;
-        src.playbackRate.value = 0.97 + Math.random() * 0.07;
-
-        const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0.78, ctx.currentTime);
-
-        src.connect(gain);
-        gain.connect(bus);
-        src.start();
-
-        this.activeFlightSource = src;
-        this.activeFlightGain = gain;
-        src.onended = () => {
-          if (this.activeFlightSource === src) {
-            this.activeFlightSource = null;
-            this.activeFlightGain = null;
-          }
-        };
-        return;
-      } catch {
-        // Fall through to lightweight fallback
-      }
-    }
-
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(210, now);
-    osc.frequency.exponentialRampToValueAtTime(520, now + 0.09);
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.12, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
-    osc.connect(gain);
-    gain.connect(bus);
-    osc.start(now);
-    osc.stop(now + 0.13);
-  }
-
   public playArrowImpact(): void {
     const graph = this.getContext();
     if (!graph) return;
@@ -594,11 +619,9 @@ class GameAudio {
     const { ctx, bus } = graph;
     const now = ctx.currentTime;
     if (runner === 'pampi') {
-      // Bright airy wind chime for Pampi
       this.tone(ctx, bus, 'sine', 587.33, now, 0.16, 0.17);
       this.tone(ctx, bus, 'triangle', 880, now + 0.045, 0.22, 0.13);
     } else {
-      // Warm grounded chime for Jonsi
       this.tone(ctx, bus, 'sine', 440, now, 0.18, 0.18);
       this.tone(ctx, bus, 'triangle', 659.25, now + 0.05, 0.22, 0.13);
     }

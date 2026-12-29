@@ -88,10 +88,10 @@ export const ASSET_PATHS = {
     '/assets/aistudio/sheet_low_brazier_pedestal_brazier_31bff0d8.png',
 } as const;
 
-/** Exact paths to all 3 uploaded audio assets */
+/** Exact paths to all 3 active uploaded audio assets */
 export const AUDIO_PATHS = {
   musicWings: '/assets/aistudio/wings_c20abba6.mp3',
-  sfxFlight: '/assets/aistudio/shoot_6deb7923.mp3',
+  sfxDelta: '/assets/aistudio/delta_7b66c404.mp3',
   sfxShoot1: '/assets/aistudio/shoot1_f097084a.mp3',
 } as const;
 

@@ -122,6 +122,8 @@ export class WindRunnersEngine {
   private volleyCounter = 0;
   private groundSeed = 1;
   private beamSalvoTimer = 5.4;
+  private volleyCounts = new Map<number, number>();
+  private playedVolleys = new Set<number>();
 
   // Zero-GC pooled entity arrays
   private player: PlayerState = createInitialPlayer();
@@ -150,7 +152,7 @@ export class WindRunnersEngine {
     this.bestScore = progress.bestScore;
     this.bestDistance = progress.bestDistance;
     this.dingBank = progress.dingBank;
-    gameAudio.setMusicEnabled(progress.musicEnabled);
+    gameAudio.setMusicEnabled(true);
 
     this.initPools();
     this.resetWorldForMenu();
@@ -282,6 +284,13 @@ export class WindRunnersEngine {
     this.player = createInitialPlayer();
     this.scrollDist = 0;
     this.elapsedSeconds = 0;
+    this.blueCount = 0;
+    this.violetCount = 0;
+    this.goldCount = 0;
+    this.activeStreak = 0;
+    this.bestStreak = 0;
+    this.revivesUsed = 0;
+    this.runBanked = false;
     this.crashVignette = 0;
     this.countdownTimer = 0;
     this.goFlashTimer = 0;
@@ -1035,8 +1044,9 @@ export class WindRunnersEngine {
       }
     }
 
-    // Count ready warnings per tick so we only play one punchy salvo discharge snap per volley
-    const volleyCounts = new Map<number, number>();
+    // Count ready warnings per tick using pooled collections (zero per-frame GC allocation)
+    const volleyCounts = this.volleyCounts;
+    volleyCounts.clear();
     for (let i = 0; i < this.warnings.length; i++) {
       const w = this.warnings[i];
       if (!w.active) continue;
@@ -1046,7 +1056,8 @@ export class WindRunnersEngine {
       }
     }
 
-    const playedVolleys = new Set<number>();
+    const playedVolleys = this.playedVolleys;
+    playedVolleys.clear();
     for (let i = 0; i < this.warnings.length; i++) {
       const w = this.warnings[i];
       if (!w.active || w.timer > 0) continue;

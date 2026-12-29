@@ -189,7 +189,9 @@ export function stepPlayerPhysics(
   const justPressed = player.holding && !player.prevHolding;
   const roofY = getWalkableArchRoofY(player.x, obstacles);
   const onRoofNow = roofY !== null && Math.abs(player.y - roofY) <= 4;
-  const supported = onRoofNow || isSupportedByGround(player.x, segments, 12);
+  const onGroundNow =
+    isSupportedByGround(player.x, segments, 12) && Math.abs(player.y - WORLD.GROUND_Y) <= 4;
+  const supported = onRoofNow || onGroundNow;
 
   if (player.holding) {
     if (justPressed && player.vy > 0) {
@@ -264,9 +266,7 @@ export function stepPlayerPhysics(
       player.y = WORLD.GROUND_Y;
       player.vy = 0;
       player.onGround = true;
-    } else if (!nowSupported && player.onGround) {
-      player.onGround = false;
-    } else if (onRoofNow && roofY === null) {
+    } else if (player.onGround && !onRoofNow && (!nowSupported || player.y < WORLD.GROUND_Y - 4)) {
       player.onGround = false;
     }
   }

@@ -226,6 +226,13 @@ test('archway roof is strictly non-lethal and walkable while tower & braziers an
   assert.equal(p.y, roofY);
   assert.equal(p.onGround, true);
 
+  // Verify walking off the archway roof edge over solid ground smoothly engages gravity
+  archObs.x -= 600;
+  stepPlayerPhysics(p, 0.016, solidFloor, WORLD.SCROLL_SPEED, [archObs]);
+  assert.equal(p.onGround, false, 'runner must not float in mid-air after leaving archway roof');
+  assert.ok(p.vy > 0, 'gravity must accelerate runner downward after leaving archway roof');
+  assert.ok(p.y > roofY!, 'runner position must descend below roof ridge');
+
   const tower = buildObstacleGeometry('watchtower_solid', 800, 0);
   assert.ok(tower.h > archGeo.h, 'tower must be taller than archway');
   assert.ok(tower.y - WORLD.CEILING_Y >= 120, 'generous sky clearance above tower');

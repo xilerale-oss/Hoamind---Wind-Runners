@@ -50,7 +50,7 @@ export default function App() {
   const [phase, setPhase] = useState<GamePhase>('title');
   const [countdown, setCountdown] = useState<3 | 2 | 1 | 0 | null>(null);
   const [runner, setRunner] = useState<RunnerId>(() => loadProgress().runner);
-  const [musicEnabled, setMusicEnabled] = useState<boolean>(() => loadProgress().musicEnabled);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
   const [locale, setLocale] = useState<Locale>(() => loadProgress().locale);
   const [bestScore, setBestScore] = useState<number>(() => loadProgress().bestScore);
   const [bestDistance, setBestDistance] = useState<number>(() => loadProgress().bestDistance);
@@ -135,13 +135,11 @@ export default function App() {
 
   const handleToggleLocale = useCallback(() => {
     gameAudio.unlock();
-    setLocale((prev) => {
-      const next: Locale = prev === 'en' ? 'vn' : 'en';
-      updateLocalePreference(next);
-      gameAudio.playToggle(next === 'vn');
-      return next;
-    });
-  }, []);
+    const next: Locale = locale === 'en' ? 'vn' : 'en';
+    setLocale(next);
+    updateLocalePreference(next);
+    gameAudio.playToggle(next === 'vn');
+  }, [locale]);
 
   const handleLaunch = useCallback(async () => {
     (document.activeElement as HTMLElement | null)?.blur?.();
@@ -181,14 +179,12 @@ export default function App() {
 
   const handleToggleMusic = useCallback(() => {
     gameAudio.unlock();
-    setMusicEnabled((prev) => {
-      const next = !prev;
-      gameAudio.setMusicEnabled(next);
-      updateMusicPreference(next);
-      gameAudio.playToggle(next);
-      return next;
-    });
-  }, []);
+    const next = !musicEnabled;
+    setMusicEnabled(next);
+    gameAudio.setMusicEnabled(next);
+    updateMusicPreference(next);
+    gameAudio.playToggle(next);
+  }, [musicEnabled]);
 
   const handlePauseToggle = useCallback(() => {
     gameAudio.unlock();
@@ -210,6 +206,26 @@ export default function App() {
       setDingBank(engineRef.current.getDingBank());
     }
     engineRef.current?.returnToMenu();
+  }, []);
+
+  // Safely unlock AudioContext & start wings.mp3 immediately on the very first user gesture anywhere
+  useEffect(() => {
+    const handleFirstGesture = () => {
+      gameAudio.unlock();
+      if (!gameAudio.isMusicEnabled() || gameAudio.isMusicPlaying()) {
+        window.removeEventListener('pointerdown', handleFirstGesture);
+        window.removeEventListener('touchstart', handleFirstGesture);
+        window.removeEventListener('click', handleFirstGesture);
+      }
+    };
+    window.addEventListener('pointerdown', handleFirstGesture, { passive: true });
+    window.addEventListener('touchstart', handleFirstGesture, { passive: true });
+    window.addEventListener('click', handleFirstGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleFirstGesture);
+      window.removeEventListener('touchstart', handleFirstGesture);
+      window.removeEventListener('click', handleFirstGesture);
+    };
   }, []);
 
   // Safely release flight thrust & mute/resume audio on app switch / blur / visibility loss
