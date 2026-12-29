@@ -1,0 +1,223 @@
+@import "tailwindcss";
+
+:root {
+  --hoa-slate-deep: #132238;
+  --hoa-slate: #233258;
+  --hoa-steel: #1b4d72;
+  --hoa-teal: #2d6f89;
+  --hoa-gold: #f4c430;
+  --hoa-amber: #ffe07d;
+  --hoa-gold-dark: #a67314;
+  --ghost-plum: #2b1445;
+  --ghost-violet: #6d4aa8;
+  --lion-indigo: #3b2875;
+  --lion-lavender: #8a6be8;
+  --ink: #121722;
+  --stone-top: #e8cfa0;
+  --stone-mid: #c7a97a;
+  --stone-dark: #7d6243;
+
+  --font-display: "Shippori Mincho", Georgia, serif;
+  --font-ui: "Space Grotesk", system-ui, sans-serif;
+  --font-num: "Chakra Petch", ui-monospace, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--hoa-slate-deep);
+  color: #f4f1e6;
+  font-family: var(--font-ui);
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-ui {
+  font-family: var(--font-ui);
+}
+
+.font-num {
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Carved gold serif title */
+.title-carved {
+  font-family: var(--font-display);
+  color: var(--hoa-amber);
+  text-shadow:
+    0 2px 0 #5b3b09,
+    0 4px 0 #261907,
+    0 8px 24px rgba(10, 14, 24, 0.72);
+  letter-spacing: 0.04em;
+}
+
+.title-carved-sub {
+  font-family: var(--font-display);
+  color: #f5e6c4;
+  text-shadow:
+    0 2px 0 #1b2438,
+    0 4px 12px rgba(10, 14, 24, 0.85);
+  letter-spacing: 0.22em;
+}
+
+/* 45-degree chamfered octagonal geometry (zero soft bubbles) */
+.chamfer-lg {
+  clip-path: polygon(
+    18px 0%,
+    calc(100% - 18px) 0%,
+    100% 18px,
+    100% calc(100% - 18px),
+    calc(100% - 18px) 100%,
+    18px 100%,
+    0% calc(100% - 18px),
+    0% 18px
+  );
+}
+
+.chamfer-md {
+  clip-path: polygon(
+    11px 0%,
+    calc(100% - 11px) 0%,
+    100% 11px,
+    100% calc(100% - 11px),
+    calc(100% - 11px) 100%,
+    11px 100%,
+    0% calc(100% - 11px),
+    0% 11px
+  );
+}
+
+.chamfer-sm {
+  clip-path: polygon(
+    7px 0%,
+    calc(100% - 7px) 0%,
+    100% 7px,
+    100% calc(100% - 7px),
+    calc(100% - 7px) 100%,
+    7px 100%,
+    0% calc(100% - 7px),
+    0% 7px
+  );
+}
+
+/* Double-bevel stone/gold/violet plaque frames */
+.stone-frame-gold {
+  position: relative;
+  background: linear-gradient(135deg, #ffe07d 0%, #f4c430 45%, #a67314 100%);
+  padding: 2px;
+  box-shadow:
+    0 12px 32px rgba(8, 12, 22, 0.72),
+    0 0 0 1px rgba(18, 23, 34, 0.85);
+}
+
+.stone-frame-gold > .stone-inner {
+  background: linear-gradient(180deg, rgba(35, 50, 88, 0.96) 0%, rgba(19, 34, 56, 0.98) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 224, 125, 0.25), inset 0 -2px 10px rgba(8, 12, 22, 0.65);
+}
+
+.stone-frame-steel {
+  position: relative;
+  background: linear-gradient(135deg, #6fa3c2 0%, #2d6f89 50%, #132238 100%);
+  padding: 2px;
+}
+
+.stone-frame-steel > .stone-inner {
+  background: linear-gradient(180deg, rgba(27, 77, 114, 0.92) 0%, rgba(19, 34, 56, 0.96) 100%);
+  box-shadow: inset 0 1px 0 rgba(190, 228, 250, 0.22), inset 0 -2px 6px rgba(8, 12, 22, 0.55);
+}
+
+.stone-frame-violet {
+  position: relative;
+  background: linear-gradient(135deg, #b89dff 0%, #6d4aa8 50%, #2b1445 100%);
+  padding: 2px;
+}
+
+.stone-frame-violet > .stone-inner {
+  background: linear-gradient(180deg, rgba(59, 40, 117, 0.94) 0%, rgba(43, 20, 69, 0.98) 100%);
+  box-shadow: inset 0 1px 0 rgba(200, 175, 255, 0.25), inset 0 -2px 6px rgba(10, 6, 20, 0.6);
+}
+
+/* Tactile chamfered buttons */
+.btn-hoa {
+  transition: transform 90ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
+  cursor: pointer;
+}
+
+.btn-hoa:hover {
+  filter: brightness(1.08);
+}
+
+.btn-hoa:active {
+  transform: translateY(2px);
+  filter: brightness(0.95);
+}
+
+.btn-hoa:focus-visible {
+  outline: 2px solid var(--hoa-amber);
+  outline-offset: 2px;
+}
+
+/* Safe area padding helpers for landscape mobile */
+.safe-pad {
+  padding-top: max(12px, env(safe-area-inset-top));
+  padding-right: max(16px, env(safe-area-inset-right));
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  padding-left: max(16px, env(safe-area-inset-left));
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 0 rgba(12, 18, 30, 0.9), 0 4px 10px rgba(12, 18, 30, 0.65);
+}
+
+@keyframes warningPulse {
+  0%, 100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  50% {
+    opacity: 0.45;
+    transform: translateX(-4px);
+  }
+}
+
+.animate-arrow-warn {
+  animation: warningPulse 0.16s ease-in-out infinite;
+}
+
+@keyframes countdownPop {
+  0% {
+    opacity: 0;
+    transform: scale(1.38);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-arrow-warn {
+    animation: none;
+  }
+}

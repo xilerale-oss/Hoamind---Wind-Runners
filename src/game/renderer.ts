@@ -1,0 +1,688 @@
+import { getCachedSprites } from './sprites';
+import {
+  GROUND_ART,
+  MAP_CROPS,
+  SPRITE_CROPS,
+  WORLD,
+  type ArrowRay,
+  type ArrowWarning,
+  type DecorElement,
+  type Flower,
+  type GroundSegment,
+  type Obstacle,
+  type Particle,
+  type PlayerState,
+  type RunnerId,
+  type ScorePopup,
+  type SpriteCrop,
+} from './types';
+
+export interface RenderSceneState {
+  scrollDist: number;
+  time: number;
+  runner: RunnerId;
+  player: PlayerState;
+  segments: GroundSegment[];
+  decor: DecorElement[];
+  obstacles: Obstacle[];
+  arrows: ArrowRay[];
+  warnings: ArrowWarning[];
+  flowers: Flower[];
+  particles: Particle[];
+  popups: ScorePopup[];
+  shakeX: number;
+  shakeY: number;
+  hitFlash: number;
+  crashVignette: number;
+  showMenuDemo: boolean;
+}
+
+
+let cachedSkyGrad: CanvasGradient | null = null;
+let cachedMistGrad: CanvasGradient | null = null;
+let cachedForCtx: CanvasRenderingContext2D | null = null;
+let seamlessBgCanvas: HTMLCanvasElement | null = null;
+let seamlessBgReady = false;
+
+function ensureGradients(ctx: CanvasRenderingContext2D): void {
+  if (cachedForCtx === ctx && cachedSkyGrad) return;
+  cachedForCtx = ctx;
+  const h = WORLD.HEIGHT;
+  const gy = WORLD.GROUND_Y;
+
+  cachedSkyGrad = ctx.createLinearGradient(0, 0, 0, h);
+  cachedSkyGrad.addColorStop(0, '#2a2a4f');
+  cachedSkyGrad.addColorStop(0.32, '#5a436e');
+  cachedSkyGrad.addColorStop(0.58, '#c77f59');
+  cachedSkyGrad.addColorStop(0.75, '#f6ca73');
+  cachedSkyGrad.addColorStop(1, '#e8e2d8');
+
+  cachedMistGrad = ctx.createLinearGradient(0, gy - 120, 0, h);
+  cachedMistGrad.addColorStop(0, 'rgba(255, 232, 184, 0)');
+  cachedMistGrad.addColorStop(0.45, 'rgba(255, 236, 200, 0.20)');
+  cachedMistGrad.addColorStop(0.85, 'rgba(232, 224, 212, 0.36)');
+  cachedMistGrad.addColorStop(1, 'rgba(210, 204, 198, 0.50)');
+}
+
+/** Pre-baked seamless horizontal mountain valley texture (narrow 8% edge crossfade, zero ghost peaks) */
+function getSeamlessBg(img: HTMLImageElement): HTMLCanvasElement | null {
+  if (seamlessBgReady) return seamlessBgCanvas;
+  if (!img || !img.complete || img.naturalWidth === 0) return null;
+
+  const w = img.naturalWidth;
+  const h = img.naturalHeight;
+  const blendW = Math.round(w * 0.08);
+  const outW = w - blendW;
+
+  const c = document.createElement('canvas');
+  c.width = outW;
+  c.height = h;
+  const cx = c.getContext('2d');
+  if (!cx) return null;
+
+  cx.drawImage(img, blendW, 0, outW, h, 0, 0, outW, h);
+
+  const fade = document.createElement('canvas');
+  fade.width = blendW;
+  fade.height = h;
+  const fx = fade.getContext('2d');
+  if (fx) {
+    fx.drawImage(img, 0, 0, blendW, h, 0, 0, blendW, h);
+    fx.globalCompositeOperation = 'destination-in';
+    const alphaGrad = fx.createLinearGradient(0, 0, blendW, 0);
+    alphaGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    alphaGrad.addColorStop(0.38, 'rgba(0,0,0,0.28)');
+    alphaGrad.addColorStop(0.72, 'rgba(0,0,0,0.78)');
+    alphaGrad.addColorStop(1, 'rgba(0,0,0,1)');
+    fx.fillStyle = alphaGrad;
+    fx.fillRect(0, 0, blendW, h);
+    cx.drawImage(fade, outW - blendW, 0);
+  }
+
+  seamlessBgCanvas = c;
+  seamlessBgReady = true;
+  return seamlessBgCanvas;
+}
+
+function drawCrop(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  crop: SpriteCrop,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+): void {
+  if (!img || !img.complete || img.naturalWidth === 0) return;
+  ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, dx, dy, dw, dh);
+}
+
+function drawParallaxBackground(ctx: CanvasRenderingContext2D, scrollDist: number, time: number): void {
+  ensureGradients(ctx);
+  const sprites = getCachedSprites();
+  const w = WORLD.WIDTH;
+  const h = WORLD.HEIGHT;
+
+  ctx.fillStyle = cachedSkyGrad!;
+  ctx.fillRect(0, 0, w, h);
+
+  const bgTex = sprites?.bg ? getSeamlessBg(sprites.bg) : null;
+  if (bgTex) {
+    const drawW = Math.round(w * 1.12);
+    const drawH = h;
+    const offset = ((scrollDist * WORLD.PARALLAX_RATIO) % drawW + drawW) % drawW;
+    for (let x = -offset; x < w; x += drawW) {
+      ctx.drawImage(bgTex, Math.round(x), 0, drawW + 1, drawH);
+    }
+  }
+
+  ctx.fillStyle = cachedMistGrad!;
+  ctx.fillRect(0, WORLD.GROUND_Y - 120, w, h - (WORLD.GROUND_Y - 120));
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 244, 222, 0.12)';
+  for (let i = 0; i < 4; i++) {
+    const speed = 0.2 + (i % 2) * 0.08;
+    const cw = 300 + (i % 3) * 80;
+    const ch = 20 + (i % 2) * 8;
+    const x = w - ((((scrollDist * speed) + i * 390) % (w + cw + 120)) - 60);
+    const y = WORLD.GROUND_Y + 52 + (i % 3) * 28 + Math.sin(time * 0.6 + i) * 3;
+    ctx.beginPath();
+    ctx.ellipse(x + cw / 2, y, cw / 2, ch, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw all 4 illustrated ground strips & the wooden bridge sprite aligned strictly
+ * flush to WORLD.GROUND_Y with exact edge snap (zero procedural rectangle walls).
+ */
+function drawGroundSegment(ctx: CanvasRenderingContext2D, seg: GroundSegment): void {
+  const sprites = getCachedSprites();
+  const x = Math.round(seg.x);
+  const w = Math.round(seg.w);
+  const gy = WORLD.GROUND_Y;
+
+  if (x + w < -60 || x > WORLD.WIDTH + 60) return;
+
+  if (seg.tileKind === 'bridge' || seg.isBridgeDeck) {
+    const sheet = sprites?.sheet_archway_tower_bridge;
+    if (sheet && sheet.complete && sheet.naturalWidth > 0) {
+      const c = MAP_CROPS.bridge;
+      const scaleY = GROUND_ART.BRIDGE_SCALE_Y;
+      const drawH = Math.round(c.sh * scaleY);
+      const drawY = Math.round(gy - c.deckOffsetFromTop * scaleY);
+      ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x - 6, drawY, w + 12, drawH);
+    }
+    return;
+  }
+
+  let img: HTMLImageElement | undefined;
+  let crop: { sx: number; sy: number; sw: number; sh: number };
+  let drawXOffset = 0;
+
+  if (seg.tileKind === 'ground_start_gate') {
+    img = sprites?.ground_start_gate;
+    crop = MAP_CROPS.ground_start_gate;
+  } else if (seg.tileKind === 'ground_end_right_gap') {
+    img = sprites?.ground_end_right_gap;
+    crop = MAP_CROPS.ground_end_right_gap;
+  } else if (seg.tileKind === 'ground_start_left_gap') {
+    img = sprites?.ground_start_left_gap;
+    crop = MAP_CROPS.ground_start_left_gap;
+    drawXOffset = -Math.round(7 * GROUND_ART.SCALE);
+  } else {
+    img = sprites?.ground_mid_ruins;
+    crop = MAP_CROPS.ground_mid_ruins;
+  }
+
+  if (img && img.complete && img.naturalWidth > 0) {
+    const s = GROUND_ART.SCALE;
+    const drawW = Math.round(crop.sw * s);
+    const drawH = Math.round(crop.sh * s);
+    const drawY = Math.round(gy - GROUND_ART.WALK_LINE_Y * s);
+    ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, x + drawXOffset, drawY, drawW + 1, drawH);
+  }
+}
+
+function drawBrazierGlow(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  time: number,
+  phase: number,
+): void {
+  const pulse = 1 + Math.sin(time * 11 + phase) * 0.14;
+  const r = radius * pulse;
+  const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
+  grad.addColorStop(0, 'rgba(255, 224, 128, 0.36)');
+  grad.addColorStop(0.5, 'rgba(255, 136, 38, 0.16)');
+  grad.addColorStop(1, 'rgba(255, 110, 20, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** Draw solid obstacles & the back layer of passable archways using user's illustrated sprite sheets */
+function drawObstacleBack(ctx: CanvasRenderingContext2D, obs: Obstacle, time: number): void {
+  if (!obs.active) return;
+  if (obs.x + obs.w < -80 || obs.x > WORLD.WIDTH + 80) return;
+
+  const sprites = getCachedSprites();
+  const x = Math.round(obs.x);
+  const y = Math.round(obs.y);
+  const gy = WORLD.GROUND_Y;
+
+  if (obs.kind === 'archway_passable') {
+    const sheet = sprites?.sheet_archway_tower_bridge;
+    if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
+    const c = MAP_CROPS.archway;
+    ctx.fillStyle = 'rgba(20, 18, 28, 0.24)';
+    ctx.beginPath();
+    ctx.ellipse(x + obs.w * 0.5, gy + 2, obs.w * 0.36, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
+    return;
+  }
+
+  if (obs.kind === 'watchtower_solid') {
+    const sheet = sprites?.sheet_archway_tower_bridge;
+    if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
+    const c = MAP_CROPS.tower;
+    ctx.fillStyle = 'rgba(20, 18, 28, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(x + obs.w * 0.5, gy + 2, obs.w * 0.42, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
+    return;
+  }
+
+  if (obs.kind === 'brazier_low' || obs.kind === 'brazier_ground') {
+    const sheet = sprites?.sheet_low_brazier_pedestal_brazier;
+    if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
+    const c = MAP_CROPS.low_brazier;
+    ctx.fillStyle = 'rgba(20, 18, 28, 0.30)';
+    ctx.beginPath();
+    ctx.ellipse(x + obs.w * 0.5, gy + 1, obs.w * 0.38, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    drawBrazierGlow(ctx, x + obs.w * 0.5, y + obs.h * 0.34, 48, time, obs.animPhase);
+    ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
+    return;
+  }
+
+  if (obs.kind === 'brazier_pedestal' || obs.kind === 'brazier_parapet') {
+    const sheet = sprites?.sheet_low_brazier_pedestal_brazier;
+    if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
+    const c = MAP_CROPS.pedestal_brazier;
+    ctx.fillStyle = 'rgba(20, 18, 28, 0.32)';
+    ctx.beginPath();
+    ctx.ellipse(x + obs.w * 0.5, gy + 2, obs.w * 0.42, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    drawBrazierGlow(ctx, x + obs.w * 0.5, y + obs.h * 0.16, 56, time, obs.animPhase);
+    ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
+  }
+}
+
+/**
+ * Draw ONLY the archway's overhead lintel + tiled roof IN FRONT of the runner
+ * when the runner is BELOW the roof line. When standing or flying above the roof,
+ * skip front occlusion so boots sit cleanly ON TOP of the walkable slate tiles!
+ */
+function drawArchwayFrontRoof(
+  ctx: CanvasRenderingContext2D,
+  obs: Obstacle,
+  player: PlayerState,
+): void {
+  if (!obs.active || obs.kind !== 'archway_passable') return;
+  if (obs.x + obs.w < -80 || obs.x > WORLD.WIDTH + 80) return;
+
+  const roofY = WORLD.GROUND_Y + MAP_CROPS.archway.rooftopWalkOffsetY;
+  // If runner is at or above the rooftop ridge, draw runner in front of the roof!
+  if (player.y <= roofY + 12) return;
+
+  const sprites = getCachedSprites();
+  const sheet = sprites?.sheet_archway_tower_bridge;
+  if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
+
+  const c = MAP_CROPS.archway;
+  const openH = c.openingClearanceH;
+  const lintelSrcH = Math.max(20, c.sh - Math.round(openH / c.scale));
+  const lintelDrawH = Math.round(lintelSrcH * c.scale);
+  ctx.drawImage(
+    sheet,
+    c.sx,
+    c.sy,
+    c.sw,
+    lintelSrcH,
+    Math.round(obs.x),
+    Math.round(obs.y),
+    obs.w,
+    lintelDrawH,
+  );
+}
+
+/**
+ * Alarming neon violet pre-fire vibration/charge telegraph (~0.72s).
+ * Features a jittering angled violet laser sightline + intensifying neon orb & tightening reticle!
+ */
+function drawArrowWarnings(ctx: CanvasRenderingContext2D, warnings: ArrowWarning[], time: number): void {
+  for (let i = 0; i < warnings.length; i++) {
+    const w = warnings[i];
+    if (!w.active) continue;
+    const progress = 1 - Math.max(0, w.timer / w.duration); // 0 -> 1
+    const pulse = 0.55 + Math.sin(time * (36 + progress * 46) + w.volleyId * 1.7) * 0.45;
+    const jitterY = Math.sin(time * 105 + w.volleyId * 3.1) * (1.2 + progress * 4.2);
+    const intensity = 0.42 + progress * 0.58;
+    const alpha = Math.min(1, intensity * (0.68 + pulse * 0.32));
+    const rightX = WORLD.WIDTH;
+    const wy = w.y + jitterY;
+
+    ctx.save();
+    ctx.translate(rightX - 4, wy);
+    ctx.rotate(w.angle);
+
+    // Full-width vibrant neon violet laser preview sightline
+    const lineLen = WORLD.WIDTH + 80;
+    const lineGrad = ctx.createLinearGradient(-lineLen, 0, 0, 0);
+    lineGrad.addColorStop(0, `rgba(170, 68, 255, ${alpha * 0.14})`);
+    lineGrad.addColorStop(0.55, `rgba(196, 86, 255, ${alpha * 0.42})`);
+    lineGrad.addColorStop(1, `rgba(246, 214, 255, ${alpha * 0.90})`);
+
+    ctx.strokeStyle = lineGrad;
+    ctx.lineWidth = 1.6 + progress * 2.6;
+    ctx.setLineDash([16, 10]);
+    ctx.lineDashOffset = time * 160;
+    ctx.beginPath();
+    ctx.moveTo(-lineLen, 0);
+    ctx.lineTo(0, 0);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Vibrant neon violet charging orb halo on right horizon
+    const glowR = 32 + progress * 26 + pulse * 12;
+    const flashGrad = ctx.createRadialGradient(-4, 0, 2, -4, 0, glowR);
+    flashGrad.addColorStop(0, `rgba(255, 248, 255, ${alpha})`);
+    flashGrad.addColorStop(0.30, `rgba(218, 106, 255, ${alpha * 0.92})`);
+    flashGrad.addColorStop(0.62, `rgba(138, 36, 255, ${alpha * 0.56})`);
+    flashGrad.addColorStop(1, 'rgba(116, 20, 240, 0)');
+    ctx.fillStyle = flashGrad;
+    ctx.beginPath();
+    ctx.arc(-4, 0, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tightening neon lilac diamond reticle
+    const diamondS = 15 - progress * 5 + pulse * 2.8;
+    ctx.strokeStyle = `rgba(248, 224, 255, ${alpha})`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-6 - diamondS, 0);
+    ctx.lineTo(-6, -diamondS * 0.65);
+    ctx.lineTo(-6 + diamondS * 0.55, 0);
+    ctx.lineTo(-6, diamondS * 0.65);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Crisp leading chevron arrow
+    ctx.fillStyle = `rgba(255, 244, 255, ${alpha})`;
+    ctx.beginPath();
+    ctx.moveTo(-28 - progress * 8, 0);
+    ctx.lineTo(-10, -6);
+    ctx.lineTo(-13, 0);
+    ctx.lineTo(-10, 6);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+}
+
+/** High-luminance vibrant neon violet magic beams with pulsing electric jitter */
+function drawArrowRays(ctx: CanvasRenderingContext2D, arrows: ArrowRay[], time: number): void {
+  for (let i = 0; i < arrows.length; i++) {
+    const ray = arrows[i];
+    if (!ray.active) continue;
+    const len = ray.length;
+    const pulse = 0.86 + Math.sin(time * 42 + ray.phase) * 0.14;
+    const jitter = Math.sin(time * 95 + ray.phase * 2.3) * 1.6;
+
+    ctx.save();
+    ctx.translate(ray.x, ray.y);
+    ctx.rotate(ray.angle);
+
+    // Wide electric neon violet outer bloom
+    const bloomGrad = ctx.createLinearGradient(0, 0, len + 34, 0);
+    bloomGrad.addColorStop(0, `rgba(196, 86, 255, ${0.95 * pulse})`);
+    bloomGrad.addColorStop(0.22, `rgba(154, 48, 255, ${0.78 * pulse})`);
+    bloomGrad.addColorStop(0.62, `rgba(116, 22, 245, ${0.42 * pulse})`);
+    bloomGrad.addColorStop(1, 'rgba(92, 12, 220, 0)');
+    ctx.fillStyle = bloomGrad;
+    ctx.fillRect(-10, -13, len + 44, 26);
+
+    // Pulsing neon magenta-violet mid-aura
+    const midGrad = ctx.createLinearGradient(0, 0, len + 12, 0);
+    midGrad.addColorStop(0, `rgba(240, 178, 255, ${0.9 * pulse})`);
+    midGrad.addColorStop(0.35, `rgba(208, 92, 255, ${0.65 * pulse})`);
+    midGrad.addColorStop(1, 'rgba(152, 42, 255, 0)');
+    ctx.fillStyle = midGrad;
+    ctx.fillRect(-6, -6.2, len + 18, 12.4);
+
+    // Subtle energy crackle jitter filament along shaft
+    ctx.strokeStyle = `rgba(244, 200, 255, ${0.75 * pulse})`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len * 0.22, -jitter * 1.8);
+    ctx.lineTo(len * 0.45, jitter * 1.9);
+    ctx.lineTo(len * 0.72, -jitter * 1.4);
+    ctx.lineTo(len * 0.94, jitter * 0.9);
+    ctx.stroke();
+
+    // Incandescent white-lilac razor core
+    const coreGrad = ctx.createLinearGradient(0, 0, len, 0);
+    coreGrad.addColorStop(0, '#ffffff');
+    coreGrad.addColorStop(0.28, '#f5d4ff');
+    coreGrad.addColorStop(0.74, '#cf66ff');
+    coreGrad.addColorStop(1, 'rgba(176, 62, 255, 0)');
+    ctx.fillStyle = coreGrad;
+    ctx.fillRect(-4, -2.8, len + 4, 5.6);
+
+    // Razor diamond neon spearhead tip
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(-18, 0);
+    ctx.lineTo(10, -6.2);
+    ctx.lineTo(5, 0);
+    ctx.lineTo(10, 6.2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+}
+
+function drawFlowers(ctx: CanvasRenderingContext2D, flowers: Flower[], time: number): void {
+  const sprites = getCachedSprites();
+  const sheet = sprites?.flowers;
+  if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
+
+  for (let i = 0; i < flowers.length; i++) {
+    const f = flowers[i];
+    if (!f.active || f.x < -70 || f.x > WORLD.WIDTH + 70) continue;
+
+    const bob = Math.sin(time * 3.4 + f.bobPhase) * 5;
+    const fx = f.x;
+    const fy = f.y + bob;
+    const size = f.type === 'gold' ? 60 : f.type === 'violet' ? 46 : 40;
+    const glowColor =
+      f.type === 'gold'
+        ? 'rgba(255, 214, 90, 0.48)'
+        : f.type === 'violet'
+          ? 'rgba(176, 128, 255, 0.34)'
+          : 'rgba(110, 218, 255, 0.28)';
+
+    const grad = ctx.createRadialGradient(fx, fy, 4, fx, fy, size * 0.88);
+    grad.addColorStop(0, glowColor);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(fx, fy, size * 0.88, 0, Math.PI * 2);
+    ctx.fill();
+
+    const crop = SPRITE_CROPS.flowers[f.type];
+    const dw = size * (crop.sw / crop.sh);
+    drawCrop(ctx, sheet, crop, fx - dw / 2, fy - size / 2, dw, size);
+  }
+}
+
+function drawPlayer(
+  ctx: CanvasRenderingContext2D,
+  runner: RunnerId,
+  player: PlayerState,
+  obstacles: Obstacle[],
+  time: number,
+): void {
+  const sprites = getCachedSprites();
+  if (!sprites) return;
+
+  const runSheet = runner === 'pampi' ? sprites.pampiRun : sprites.jonsiRun;
+  const airSheet = runner === 'pampi' ? sprites.pampiAir : sprites.jonsiAir;
+  const crops = SPRITE_CROPS[runner];
+
+  // Dynamic contact shadow: anchor cleanly on archway roof if running/landing above it, else GROUND_Y
+  let shadowSurfaceY: number = WORLD.GROUND_Y;
+  const roofY = WORLD.GROUND_Y + MAP_CROPS.archway.rooftopWalkOffsetY;
+  const inset = MAP_CROPS.archway.rooftopInsetX;
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    if (
+      obs.active &&
+      obs.kind === 'archway_passable' &&
+      player.x >= obs.x + inset &&
+      player.x <= obs.x + obs.w - inset &&
+      player.y <= roofY + 14
+    ) {
+      shadowSurfaceY = roofY;
+      break;
+    }
+  }
+
+  const heightAboveSurface = Math.max(0, shadowSurfaceY - player.y);
+  const shadowScale = Math.max(0.32, 1 - heightAboveSurface / 310);
+  if (player.y <= shadowSurfaceY + 24) {
+    ctx.save();
+    ctx.fillStyle = `rgba(18, 22, 34, ${0.34 * shadowScale})`;
+    ctx.beginPath();
+    ctx.ellipse(player.x, shadowSurfaceY + 2, 26 * shadowScale, 6 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  ctx.save();
+  if (player.invulnTimer > 0 && Math.floor(time * 18) % 2 === 0) {
+    ctx.globalAlpha = 0.62;
+  }
+
+  const drawH = 88;
+  ctx.translate(player.x, player.y);
+
+  if (player.animState === 'run') {
+    const stridePhase = player.runCycle * Math.PI * 2;
+    const poseIdx = Math.floor(player.runCycle * 2) % 2;
+    const crop = poseIdx === 0 ? crops.run0 : crops.run1;
+    const dw = drawH * (crop.sw / crop.sh);
+
+    // Subtle kinetic vertical bounce & micro stride squash/stretch on real full-body sprites
+    const bobY = -Math.abs(Math.sin(stridePhase)) * 3.4;
+    const stridePulse = Math.cos(stridePhase * 2);
+    const sx = player.scaleX * (1 + stridePulse * 0.025);
+    const sy = player.scaleY * (1 - stridePulse * 0.025);
+
+    ctx.translate(0, bobY);
+    ctx.rotate(player.tilt);
+    ctx.scale(sx, sy);
+
+    // Render 100% authentic attached Pampi/Jonsi artwork including real trousers & boots!
+    drawCrop(ctx, runSheet, crop, -dw * crop.anchorX, -drawH + 5, dw, drawH);
+  } else {
+    const crop =
+      player.animState === 'fly-up'
+        ? crops.flyUp
+        : player.animState === 'glide-down'
+          ? crops.glideDown
+          : crops.failBroken;
+    const dw = drawH * (crop.sw / crop.sh);
+    ctx.rotate(player.tilt);
+    ctx.scale(player.scaleX, player.scaleY);
+    drawCrop(ctx, airSheet, crop, -dw * crop.anchorX, -drawH + 6, dw, drawH);
+  }
+
+  ctx.restore();
+
+  if (player.invulnTimer > 0 && player.alive) {
+    ctx.save();
+    const shieldAlpha = 0.35 + Math.sin(time * 22) * 0.2;
+    ctx.strokeStyle = `rgba(255, 224, 125, ${shieldAlpha})`;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(player.x, player.y - 44, 34, 46, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawParticles(ctx: CanvasRenderingContext2D, particles: Particle[]): void {
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    if (!p.active) continue;
+    const t = Math.max(0, p.life / p.maxLife);
+    ctx.save();
+    ctx.globalAlpha = p.alpha * t;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * (0.4 + 0.6 * t), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawPopups(ctx: CanvasRenderingContext2D, popups: ScorePopup[]): void {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < popups.length; i++) {
+    const pop = popups[i];
+    if (!pop.active) continue;
+    const t = Math.max(0, pop.life / pop.maxLife);
+    ctx.globalAlpha = Math.min(1, t * 1.45);
+    const fontSize = Math.round(18 * pop.scale);
+    ctx.font = `700 ${fontSize}px "Chakra Petch", monospace`;
+    ctx.strokeStyle = 'rgba(14, 18, 28, 0.9)';
+    ctx.lineWidth = 4;
+    ctx.strokeText(pop.text, pop.x, pop.y);
+    ctx.fillStyle = pop.color;
+    ctx.fillText(pop.text, pop.x, pop.y);
+  }
+  ctx.restore();
+}
+
+export function renderGameFrame(ctx: CanvasRenderingContext2D, state: RenderSceneState): void {
+  ctx.save();
+  ctx.translate(state.shakeX, state.shakeY);
+
+  // 1. Seamless golden mountain valley parallax sky
+  drawParallaxBackground(ctx, state.scrollDist, state.time);
+
+  // 2. Illustrated ground strips & flush wooden bridges
+  for (let i = 0; i < state.segments.length; i++) {
+    if (state.segments[i].active) drawGroundSegment(ctx, state.segments[i]);
+  }
+
+  // 3. Illustrated obstacles: archway (back pass), tower, low brazier, pedestal brazier
+  for (let i = 0; i < state.obstacles.length; i++) {
+    drawObstacleBack(ctx, state.obstacles[i], state.time);
+  }
+
+  // 4. Crystal lotus flowers
+  drawFlowers(ctx, state.flowers, state.time);
+
+  // 5. Runner (contact shadow locks to archway roof when atop!)
+  drawPlayer(ctx, state.runner, state.player, state.obstacles, state.time);
+
+  // 6. Archway front roof/lintel pass (skipped when runner is atop or above roof!)
+  for (let i = 0; i < state.obstacles.length; i++) {
+    drawArchwayFrontRoof(ctx, state.obstacles[i], state.player);
+  }
+
+  // 7. Particles, angled high-luminance magic beams & vibrating charge telegraphs
+  drawParticles(ctx, state.particles);
+  drawArrowRays(ctx, state.arrows, state.time);
+  drawArrowWarnings(ctx, state.warnings, state.time);
+
+  // 8. Score popups
+  drawPopups(ctx, state.popups);
+
+  ctx.restore();
+
+  if (state.hitFlash > 0.01) {
+    ctx.fillStyle = `rgba(255, 240, 200, ${state.hitFlash * 0.42})`;
+    ctx.fillRect(0, 0, WORLD.WIDTH, WORLD.HEIGHT);
+  }
+
+  if (state.crashVignette > 0.01) {
+    const vGrad = ctx.createRadialGradient(
+      WORLD.WIDTH * 0.5,
+      WORLD.HEIGHT * 0.5,
+      WORLD.WIDTH * 0.22,
+      WORLD.WIDTH * 0.5,
+      WORLD.HEIGHT * 0.5,
+      WORLD.WIDTH * 0.72,
+    );
+    vGrad.addColorStop(0, 'rgba(180, 32, 24, 0)');
+    vGrad.addColorStop(1, `rgba(120, 18, 18, ${state.crashVignette * 0.52})`);
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(0, 0, WORLD.WIDTH, WORLD.HEIGHT);
+  }
+}

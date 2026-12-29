@@ -1,0 +1,124 @@
+# HOAMIND - WIND RUNNERS
+## Complete Game Design & Technical Specification (Google AI Studio Brief)
+
+---
+
+## 1. Project Overview & Development Strategy
+
+- **Title:** Hoamind - Wind Runners
+- **Genre:** 2D Horizontal Endless Runner (Mobile Landscape 16:9, accessible to ages 6–12 and casual players)
+- **Inspiration:** *Jetpack Joyride* (snappy one-button flight control, interval-based fair procedural patterns, immediate readability, strong risk/reward collectibles).
+- **Setting:** The playable character runs and glides along the **top of an East Asian castle wall** (elevated stone parapet/rampart) high above a misty golden-sunrise mountain valley.
+- **Playable Characters:** **Pampi** and **Jonsi** (identical physics and hitbox, distinct sprite sheets).
+- **Development Approach (STRICT TWO-PHASE WORKFLOW):**
+  1. **Phase 1 — Functional Graybox First:** Build the fully playable game using simple geometric primitives (clean rectangles, circles, lines) with strict separation between **simulation/physics (`update`)** and **rendering (`draw`)**. Zero visual clutter until physics, flow, collisions, and UI screens feel great.
+  2. **Phase 2 — Art, Lighting & Audio Polish:** Replace primitives with the provided sprite sheets, refine the castle wall textures, lighting, shadows, magical arrow VFX, particle trails, and parallax depth **without altering the underlying hitboxes or physics**.
+
+---
+
+## 2. Core Controls, Physics & Game Feel
+
+- **Constant Horizontal Scroll Speed:** The camera/world scrolls from right to left at a **constant speed** (do NOT accelerate horizontal speed over time). Difficulty escalates exclusively through **pattern density, obstacle combinations, and tighter reading rhythms**.
+- **One-Button Input (Mouse / Touch / Spacebar):**
+  - **On the wall (`groundY`):** Automatic running cycle with delta-wing folded (`run`).
+  - **Hold Input:** Deploys delta-wing and applies upward acceleration (`fly-up`), capped by `MAX_FLY_SPEED`.
+  - **Release Input:** Releases lift and glides downward under gravity (`glide-down`), capped by `TERMINAL_FALL_SPEED`.
+- **Snappy Physics Tuning (Pixels, deltaTime-independent):**
+  - Use pixel-space gravity and thrust (recommended starting range: `GRAVITY = 950 px/s²`, `LIFT_ACCEL = 1650 px/s²`, tuned for responsive 16:9 control).
+  - **Falling Velocity Retention Reduction:** The moment the player presses/holds input while falling, dampen or reset downward velocity immediately so upward recovery feels crisp and never sluggish.
+  - **Strict Separation of Ground & Decor:** All running footsteps rest strictly on a numeric `groundY` line. Decorative elements (low rear parapet merlons, roots, moss, background arches) have **NO blocking ground collision**.
+- **Target Early Retention:** Early pacing MUST allow a new player to comfortably survive **20 to 30 seconds** while learning jump/glide cadence, before harder multi-arrow volleys and tighter brazier/gap combinations appear.
+
+---
+
+## 3. World Architecture, Parallax & Obstacles
+
+### 3.1. Environment & Parallax
+- **Far Horizon (`bg_mountain_valley_sunrise_16-9`):** Fixed misty sunrise valley scrolling slowly with simple horizontal parallax (`0.1x–0.25x` of wall scroll speed). No day/night cycle transitions.
+- **Castle Wall Ground Layer:** Recycled modular rectangular segments (*object pooling*) forming the continuous top surface of the castle wall at `groundY`, interrupted only by calibrated wall gaps.
+
+### 3.2. Obstacles & Collision Rules
+- **Fair-Play Hitboxes:** Obstacle hitboxes are slightly **smaller (forgiving margin)** than their visual bounds to prevent frustrating pixel-edge deaths.
+- **Magic Arrows (1, 2, or 3 projectiles per volley):**
+  - **Origin:** Spawn off-screen right; the shooter/origin is **never visible**. They travel cleanly across the entire screen.
+  - **Mandatory Telegraph:** Display a crisp warning indicator at the right edge of the screen + play a **short alarm audio cue (~0.5 seconds)** before the arrow(s) launch.
+  - **Heights & Volleys:** Low (forces lift), Mid (over or under choice), High (punishes ceiling-hugging), or staggered **2–3 arrow volleys** guiding wavy flight paths.
+  - **Universal Collision:** Magic arrows **collide with all solid hitboxes** (the player and solid architectural obstacles like watchtowers/braziers if applicable) for realism.
+- **Wall Gaps (Void Zones):** Calibrated interruptions in the castle wall surface sized strictly for the constant scroll speed and delta-wing lift curve, always paired with a clear takeoff lip and guaranteed safe landing zone.
+- **Braziers:** Grounded or suspended fire braziers consistent with the castle wall aesthetic; avoidable **over or under** depending on height placement.
+- **Watchtowers & Archways (Porches):** Architectural rhythm markers along the rampart. Archway openings are pass-through unless blocked by a pattern; watchtower solid masonry uses strictly aligned hitboxes.
+- **Safe Gaps (Rest Zones):** Deliberate breathing intervals between intense obstacle patterns so the screen stays readable on 16:9 mobile devices.
+
+### 3.3. Fair Procedural Generation (Interval & Pattern Logic)
+- Never spawn obstacles purely at random. Use **pre-validated pattern groups** spaced by guaranteed `minInterval` / `maxInterval` windows calculated from the constant scroll speed so **zero impossible walls** ever appear.
+- Recycle all ground segments, obstacles, arrows, and flowers via **object pooling**.
+
+---
+
+## 4. Flowers (Collectibles, Distribution & Scoring)
+
+Flowers serve two roles: **visual trajectory guidance** (Bezier curves and arcs guiding safe flight lines over gaps or around arrows) and **score/multiplier economy**.
+
+| Flower Type | Visual Color | Rarity | Score Value ("Dings") | Placement Logic |
+| :--- | :--- | :--- | :--- | :--- |
+| **Common Flower** | **Blue** | High | **10 pts** | Straight lines, gentle arcs, safe ground/air lines guiding new players |
+| **Rare Flower** | **Violet** | Medium | **100 pts** | Tighter lines near braziers, under/over mid arrows, near watchtowers |
+| **Precious Flower** | **Gold** | Low | **10,000 pts** | High-risk/high-reward apexes of aerial curves and demanding volley paths |
+
+- **Audio Feedback:** Distinct crisp chime ("ding") per rarity tier (short ding for Blue, richer harmonic ding for Violet, celebratory chime for Gold).
+
+---
+
+## 5. Run Scoring & Multiplier Math
+
+- **Distance:** `distance = Math.floor(constantSpeed * elapsedSeconds / PIXELS_PER_METER)`
+- **Flower Score:** `(blueCount * 10) + (violetCount * 100) + (goldCount * 10000)`
+- **Multiplier System:** Track an active run multiplier (driven by distance milestones and/or flower collection streaks) and clearly display its breakdown in the end-of-run summary popup.
+- **Final Score Formula:** `finalScore = Math.floor((distanceScore + flowerScore) * totalMultiplier)`
+- **Persistence:** Save `bestScore` and `bestDistance` in `localStorage`.
+
+---
+
+## 6. UI, Screens & Visual Design System
+
+Reuse the established **Hoamind** UI design system from the existing `index.css` (React + Vite + Tailwind v4 + TypeScript + `lucide-react`):
+
+- **Color Palette:**
+  - Deep Slate / Indigo UI backgrounds: `#132238`, `#233258`, `#2b4c7e`, `#3d7a94`
+  - Primary Gold CTA & Title Accent: `--hoa-gold: #f4c430`, `--hoa-amber: #ffe07d`
+  - Rare Violet / Plum Accents: `--ghost-plum: #2b1445`, `--ghost-violet: #6d4aa8`, `--lion-indigo: #3b2875`, `--lion-lavender: #8a6be8`
+- **Typography:**
+  - Display Titles: `Shippori Mincho` (carved gold serif, `.title-carved`)
+  - UI Labels & Buttons: `Space Grotesk` (clean, high-contrast uppercase/condensed)
+  - Scores, Distance & Counters: `Chakra Petch` (`tabular-nums`, `.font-num`)
+- **Geometry:** 45-degree **chamfered corners** (`.chamfer-lg`, `.chamfer-md`, `.chamfer-sm`) with beveled stone/gold borders (`.stone-frame`, `.stone-frame-gold`, `.stone-frame-violet`). **Zero rounded bubble buttons.**
+- **Mobile Landscape Safety:** Respect `safe-area-inset-*`, `overscroll-behavior: none`, `touch-action: manipulation`, and `user-select: none`.
+
+### Required Screens
+1. **Main Menu:** Carved gold title *Hoamind - Wind Runners*, **Play** CTA (gold chamfered button), **Character Select** toggle (**Pampi** / **Jonsi**), **Music ON/OFF** toggle, language toggle (`EN / VN` with optional `FR`), and Best Score/Distance badge.
+2. **In-Game HUD (Minimalist):** Current distance, live flower/score counter, active multiplier badge, **Pause** button (top-right), and right-edge arrow warning telegraphs.
+3. **Pause Overlay Modal:** Chamfered slate/gold card over dimmed backdrop with **Resume**, **Restart**, **Music ON/OFF**, **Character Select**, and **Home**.
+4. **End-of-Run Summary Popup (triggered after `fail-broken`):**
+   - Run status header (e.g., wing broken / crash).
+   - **Distance reached** (+ *New Record* badge if beaten).
+   - **Flower Breakdown:** Count and score contribution for **Blue (10)**, **Violet (100)**, and **Gold (10,000)** flowers + total flower count.
+   - **Multiplier Breakdown:** Multiplier value applied and resulting bonus.
+   - **Final Score** & **Best Score**.
+   - Buttons: **Play Again** (primary gold CTA), **Switch Runner**, **Home**.
+
+---
+
+## 7. Reference Image Assets (Filenames without extensions)
+
+1. `pampi_img1_run_L-R_delta-folded` — Pampi running sprite sheet (delta-wing folded).
+2. `pampi_img2_fly-up_glide-down_fail-broken` — Pampi aerial states (`fly-up`, `glide-down`, `fail-broken`).
+3. `jonsi_img1_run_L-R_delta-folded` — Jonsi running sprite sheet (delta-wing folded).
+4. `jonsi_img2_fly-up_glide-down_fail-broken` — Jonsi aerial states (`fly-up`, `glide-down`, `fail-broken`).
+5. `bg_mountain_valley_sunrise_16-9` — Far horizon misty sunrise mountain valley parallax backdrop.
+6. `hoamind_flowers_gold-violet-blue` — Collectible flower reference (Gold = 10,000, Violet = 100, Blue = 10).
+
+---
+
+## 8. Immediate First Prompt Instruction for Google AI Studio
+
+Start by implementing **Phase 1 (Graybox)** as a clean, playable React + TypeScript + Canvas 2D application using the exact `index.css` chamfered UI tokens above, constant horizontal scrolling, responsive hold-to-fly physics, `~0.5s` arrow warning telegraphs, pooled wall segments/braziers/flowers (Blue/Violet/Gold), and all 4 required screens (Main Menu, HUD, Pause, End-of-Run Summary).

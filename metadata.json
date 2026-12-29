@@ -1,0 +1,6 @@
+{
+  "name": "Hoamind - Wind Runners",
+  "description": "2D landscape endless runner along an elevated East Asian castle wall above a golden sunrise mountain valley. Run and glide as Pampi or Jonsi to dodge magic arrows and braziers while collecting crystal lotus flowers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
