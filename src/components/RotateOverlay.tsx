@@ -1,11 +1,16 @@
 import { Maximize2, Smartphone } from 'lucide-react';
+import { TRANSLATIONS } from '../game/i18n';
+import type { Locale } from '../game/types';
 import { ChamferButton } from './ChamferButton';
 
 interface RotateOverlayProps {
+  locale: Locale;
   onRequestFullscreen: () => void;
 }
 
-export function RotateOverlay({ onRequestFullscreen }: RotateOverlayProps) {
+export function RotateOverlay({ locale, onRequestFullscreen }: RotateOverlayProps) {
+  const t = TRANSLATIONS[locale].rotate;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[#0d1829]/96"
@@ -28,16 +33,14 @@ export function RotateOverlay({ onRequestFullscreen }: RotateOverlayProps) {
               id="rotate-overlay-title"
               className="title-carved text-2xl sm:text-3xl font-bold leading-tight"
             >
-              Landscape Only
+              {t.title}
             </h2>
-            <p className="font-ui text-sm text-[#c8d8e8] leading-relaxed">
-              Rotate your device sideways to play Hoamind - Wind Runners in full landscape view.
-            </p>
+            <p className="font-ui text-sm text-[#c8d8e8] leading-relaxed">{t.description}</p>
           </div>
 
           <ChamferButton variant="gold" size="md" onClick={onRequestFullscreen} className="w-full">
             <Maximize2 className="w-4 h-4" aria-hidden="true" />
-            <span>Enter Fullscreen</span>
+            <span>{t.enterFullscreen}</span>
           </ChamferButton>
         </div>
       </div>

@@ -1,5 +1,15 @@
-import { Maximize2, Minimize2, Play, Sparkles, Trophy, Volume2, VolumeX } from 'lucide-react';
-import type { RunnerId } from '../game/types';
+import {
+  Globe,
+  Maximize2,
+  Minimize2,
+  Play,
+  Sparkles,
+  Trophy,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { TRANSLATIONS } from '../game/i18n';
+import type { Locale, RunnerId } from '../game/types';
 import { ChamferButton } from './ChamferButton';
 import { RunnerPortrait } from './SpriteCropImg';
 
@@ -10,9 +20,11 @@ interface MainMenuProps {
   dingBank: number;
   musicEnabled: boolean;
   isFullscreen: boolean;
+  locale: Locale;
   onSelectRunner: (runner: RunnerId) => void;
   onToggleMusic: () => void;
   onToggleFullscreen: () => void;
+  onToggleLocale: () => void;
   onLaunch: () => void;
 }
 
@@ -23,14 +35,19 @@ export function MainMenu({
   dingBank,
   musicEnabled,
   isFullscreen,
+  locale,
   onSelectRunner,
   onToggleMusic,
   onToggleFullscreen,
+  onToggleLocale,
   onLaunch,
 }: MainMenuProps) {
+  const t = TRANSLATIONS[locale].menu;
+  const langAria = TRANSLATIONS[locale].langToggleAria;
+
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between safe-pad pointer-events-none">
-      {/* Top Bar: Best Record, Ding Bank, Music & Fullscreen Toggles */}
+      {/* Top Bar: Best Record, Ding Bank, Language, Music & Fullscreen Toggles */}
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5 flex-wrap pointer-events-auto">
           <div className="stone-frame-steel chamfer-sm">
@@ -39,7 +56,7 @@ export function MainMenu({
               <div className="flex items-baseline gap-2.5">
                 <div className="flex items-baseline gap-1.5">
                   <span className="text-[11px] font-ui uppercase tracking-[0.14em] text-[#a7c2d8]">
-                    Best
+                    {t.best}
                   </span>
                   <span className="font-num font-bold text-base text-[#ffe07d]">
                     {bestScore.toLocaleString()}
@@ -55,11 +72,11 @@ export function MainMenu({
             </div>
           </div>
 
-          <div className="stone-frame-gold chamfer-sm" title="Spendable Dings for revives">
+          <div className="stone-frame-gold chamfer-sm" title={t.dingsTooltip}>
             <div className="stone-inner chamfer-sm px-3.5 py-2 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[#ffe07d] shrink-0" aria-hidden="true" />
               <span className="text-[11px] font-ui uppercase tracking-[0.14em] text-[#d9c48c]">
-                Dings
+                {t.dings}
               </span>
               <span className="font-num font-bold text-base text-[#ffe07d]">
                 {dingBank.toLocaleString()}
@@ -72,22 +89,33 @@ export function MainMenu({
           <ChamferButton
             variant="steel"
             size="sm"
+            onClick={onToggleLocale}
+            aria-label={langAria}
+            data-testid="menu-lang-toggle"
+          >
+            <Globe className="w-4 h-4 text-[#ffe07d]" aria-hidden="true" />
+            <span>{locale === 'en' ? 'EN / VN' : 'VN / EN'}</span>
+          </ChamferButton>
+
+          <ChamferButton
+            variant="steel"
+            size="sm"
             onClick={onToggleMusic}
-            aria-label={musicEnabled ? 'Turn music off' : 'Turn music on'}
+            aria-label={musicEnabled ? t.musicOnAria : t.musicOffAria}
           >
             {musicEnabled ? (
               <Volume2 className="w-4 h-4 text-[#ffe07d]" aria-hidden="true" />
             ) : (
               <VolumeX className="w-4 h-4 text-[#9cb4c9]" aria-hidden="true" />
             )}
-            <span>{musicEnabled ? 'Music On' : 'Music Off'}</span>
+            <span>{musicEnabled ? t.musicOn : t.musicOff}</span>
           </ChamferButton>
 
           <button
             type="button"
             onClick={onToggleFullscreen}
-            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-            title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            aria-label={isFullscreen ? t.fullscreenExit : t.fullscreenEnter}
+            title={isFullscreen ? t.fullscreenExit : t.fullscreenEnter}
             className="btn-hoa chamfer-sm p-[2px] bg-gradient-to-b from-[#6fa3c2] via-[#2d6f89] to-[#132238] shadow-[0_6px_14px_rgba(8,12,22,0.5)]"
           >
             <span className="chamfer-sm w-9 h-9 flex items-center justify-center bg-gradient-to-b from-[#1b4d72] to-[#132238] text-[#ffe07d]">
@@ -122,7 +150,7 @@ export function MainMenu({
           <div
             className="flex items-center gap-3"
             role="radiogroup"
-            aria-label="Choose your runner"
+            aria-label={t.chooseRunnerAria}
           >
             {(['pampi', 'jonsi'] as const).map((id) => {
               const selected = runner === id;
@@ -157,7 +185,7 @@ export function MainMenu({
                         {label}
                       </span>
                       <span className="font-ui text-[10px] uppercase tracking-[0.14em] text-[#9cb4c9]">
-                        {selected ? 'Selected' : 'Select'}
+                        {selected ? t.selected : t.select}
                       </span>
                     </div>
                   </div>
@@ -175,7 +203,7 @@ export function MainMenu({
             className="min-w-[240px]"
           >
             <Play className="w-5 h-5 fill-[#1b1507]" aria-hidden="true" />
-            <span>Launch Game</span>
+            <span>{t.launchGame}</span>
           </ChamferButton>
         </div>
       </div>
@@ -183,7 +211,7 @@ export function MainMenu({
       {/* Bottom Safe-Area Touch Control Hint */}
       <div className="flex items-center justify-center">
         <p className="font-ui text-xs sm:text-sm tracking-[0.08em] text-[#f4ead4]/90 hud-text-shadow">
-          Tap &amp; Hold to Fly · Release to Glide
+          {t.touchHint}
         </p>
       </div>
     </div>

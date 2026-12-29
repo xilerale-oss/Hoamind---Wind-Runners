@@ -1,4 +1,4 @@
-import { REVIVE_CONFIG, type RunnerId, type StoredProgress } from './types';
+import { REVIVE_CONFIG, type Locale, type RunnerId, type StoredProgress } from './types';
 
 const STORAGE_KEY = 'hoamind_wind_runners_v2';
 
@@ -8,6 +8,7 @@ const DEFAULT_PROGRESS: StoredProgress = {
   dingBank: REVIVE_CONFIG.WELCOME_DING_BANK,
   runner: 'pampi',
   musicEnabled: true,
+  locale: 'en',
 };
 
 export function loadProgress(): StoredProgress {
@@ -30,6 +31,7 @@ export function loadProgress(): StoredProgress {
           : REVIVE_CONFIG.WELCOME_DING_BANK,
       runner: parsed.runner === 'jonsi' ? 'jonsi' : 'pampi',
       musicEnabled: typeof parsed.musicEnabled === 'boolean' ? parsed.musicEnabled : true,
+      locale: parsed.locale === 'vn' ? 'vn' : 'en',
     };
   } catch {
     return { ...DEFAULT_PROGRESS };
@@ -54,6 +56,13 @@ export function updateRunnerPreference(runner: RunnerId): StoredProgress {
 export function updateMusicPreference(musicEnabled: boolean): StoredProgress {
   const cur = loadProgress();
   const next = { ...cur, musicEnabled };
+  saveProgress(next);
+  return next;
+}
+
+export function updateLocalePreference(locale: Locale): StoredProgress {
+  const cur = loadProgress();
+  const next = { ...cur, locale };
   saveProgress(next);
   return next;
 }

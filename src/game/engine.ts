@@ -878,6 +878,7 @@ export class WindRunnersEngine {
       }
       this.updateParticlesAndPopups(dt);
       if (this.failDelayTimer <= 0) {
+        gameAudio.playGameOverSting();
         const summary = this.buildSummarySnapshot();
         if (summary.nextReviveCost !== null) {
           this.setPhase('revive');

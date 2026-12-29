@@ -15,10 +15,11 @@ import {
 } from './game/fullscreen';
 import {
   loadProgress,
+  updateLocalePreference,
   updateMusicPreference,
   updateRunnerPreference,
 } from './game/storage';
-import type { GamePhase, HudSnapshot, RunSummary, RunnerId } from './game/types';
+import type { GamePhase, HudSnapshot, Locale, RunSummary, RunnerId } from './game/types';
 
 function makeInitialHud(): HudSnapshot {
   const progress = loadProgress();
@@ -50,6 +51,7 @@ export default function App() {
   const [countdown, setCountdown] = useState<3 | 2 | 1 | 0 | null>(null);
   const [runner, setRunner] = useState<RunnerId>(() => loadProgress().runner);
   const [musicEnabled, setMusicEnabled] = useState<boolean>(() => loadProgress().musicEnabled);
+  const [locale, setLocale] = useState<Locale>(() => loadProgress().locale);
   const [bestScore, setBestScore] = useState<number>(() => loadProgress().bestScore);
   const [bestDistance, setBestDistance] = useState<number>(() => loadProgress().bestDistance);
   const [dingBank, setDingBank] = useState<number>(() => loadProgress().dingBank);
@@ -61,6 +63,10 @@ export default function App() {
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
+
+  useEffect(() => {
+    document.documentElement.lang = locale === 'vn' ? 'vi' : 'en';
+  }, [locale]);
 
   // Track viewport orientation & fullscreen changes for landscape-exclusive UX
   useEffect(() => {
@@ -121,10 +127,20 @@ export default function App() {
 
   const handleToggleFullscreen = useCallback(async () => {
     gameAudio.unlock();
-    gameAudio.playUiClick();
     const active = await toggleFullscreen();
+    gameAudio.playToggle(active);
     setIsFullscreen(active);
     setIsLandscape(isLandscapeViewport());
+  }, []);
+
+  const handleToggleLocale = useCallback(() => {
+    gameAudio.unlock();
+    setLocale((prev) => {
+      const next: Locale = prev === 'en' ? 'vn' : 'en';
+      updateLocalePreference(next);
+      gameAudio.playToggle(next === 'vn');
+      return next;
+    });
   }, []);
 
   const handleLaunch = useCallback(async () => {
@@ -157,25 +173,11 @@ export default function App() {
 
   const handleSelectRunner = useCallback((next: RunnerId) => {
     gameAudio.unlock();
-    gameAudio.playUiClick();
+    gameAudio.playCharacterSelect(next);
     setRunner(next);
     updateRunnerPreference(next);
     engineRef.current?.setRunner(next);
   }, []);
-
-  const handleSwitchRunnerAndPlay = useCallback(async () => {
-    const next: RunnerId = runner === 'pampi' ? 'jonsi' : 'pampi';
-    gameAudio.unlock();
-    gameAudio.playUiClick();
-    const res = await tryEnterFullscreenAndLandscape();
-    setIsFullscreen(res.fullscreen);
-    setIsLandscape(res.landscape);
-    setRunner(next);
-    updateRunnerPreference(next);
-    engineRef.current?.setRunner(next);
-    setSummary(null);
-    engineRef.current?.startRun();
-  }, [runner]);
 
   const handleToggleMusic = useCallback(() => {
     gameAudio.unlock();
@@ -183,20 +185,24 @@ export default function App() {
       const next = !prev;
       gameAudio.setMusicEnabled(next);
       updateMusicPreference(next);
-      gameAudio.playUiClick();
+      gameAudio.playToggle(next);
       return next;
     });
   }, []);
 
   const handlePauseToggle = useCallback(() => {
     gameAudio.unlock();
-    gameAudio.playUiClick();
+    if (phaseRef.current === 'playing') {
+      gameAudio.playPopupOpen();
+    } else if (phaseRef.current === 'paused') {
+      gameAudio.playPopupClose();
+    }
     engineRef.current?.togglePause();
   }, []);
 
   const handleMenu = useCallback(() => {
     gameAudio.unlock();
-    gameAudio.playUiClick();
+    gameAudio.playPopupClose();
     gameAudio.stopWind();
     setCountdown(null);
     setSummary(null);
@@ -206,16 +212,20 @@ export default function App() {
     engineRef.current?.returnToMenu();
   }, []);
 
-  // Safely release flight thrust on app switch / blur / visibility loss
+  // Safely release flight thrust & mute/resume audio on app switch / blur / visibility loss
   useEffect(() => {
     const clearHeld = () => {
       engineRef.current?.setHolding(false);
     };
+    const handleVisibility = () => {
+      engineRef.current?.setHolding(false);
+      gameAudio.setTabHidden(document.hidden);
+    };
     window.addEventListener('blur', clearHeld);
-    document.addEventListener('visibilitychange', clearHeld);
+    document.addEventListener('visibilitychange', handleVisibility);
     return () => {
       window.removeEventListener('blur', clearHeld);
-      document.removeEventListener('visibilitychange', clearHeld);
+      document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
 
@@ -255,9 +265,11 @@ export default function App() {
           dingBank={dingBank}
           musicEnabled={musicEnabled}
           isFullscreen={isFullscreen}
+          locale={locale}
           onSelectRunner={handleSelectRunner}
           onToggleMusic={handleToggleMusic}
           onToggleFullscreen={handleToggleFullscreen}
+          onToggleLocale={handleToggleLocale}
           onLaunch={handleLaunch}
         />
       )}
@@ -265,20 +277,25 @@ export default function App() {
       {(phase === 'playing' || phase === 'countdown') && (
         <Hud
           hud={hud}
+          musicEnabled={musicEnabled}
           isFullscreen={isFullscreen}
+          locale={locale}
+          onToggleMusic={handleToggleMusic}
           onToggleFullscreen={handleToggleFullscreen}
           onPause={handlePauseToggle}
         />
       )}
 
       {countdown !== null && (phase === 'countdown' || phase === 'playing') && (
-        <CountdownOverlay value={countdown} />
+        <CountdownOverlay value={countdown} locale={locale} />
       )}
 
       {phase === 'paused' && (
         <PauseModal
           musicEnabled={musicEnabled}
           isFullscreen={isFullscreen}
+          locale={locale}
+          onToggleLocale={handleToggleLocale}
           onResume={handlePauseToggle}
           onRestart={handleLaunch}
           onToggleMusic={handleToggleMusic}
@@ -291,17 +308,18 @@ export default function App() {
         <GameOverModal
           mode={phase}
           summary={summary}
+          locale={locale}
+          onToggleLocale={handleToggleLocale}
           onRevive={handleRevive}
           onFinalizeSummary={handleFinalizeSummary}
           onPlayAgain={handleLaunch}
-          onSwitchRunner={handleSwitchRunnerAndPlay}
           onMenu={handleMenu}
         />
       )}
 
       {/* Landscape-exclusive guard overlay for portrait viewports */}
       {!isLandscape && (
-        <RotateOverlay onRequestFullscreen={handleToggleFullscreen} />
+        <RotateOverlay locale={locale} onRequestFullscreen={handleToggleFullscreen} />
       )}
     </div>
   );

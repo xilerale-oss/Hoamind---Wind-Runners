@@ -1,4 +1,5 @@
 export type RunnerId = 'pampi' | 'jonsi';
+export type Locale = 'en' | 'vn';
 export type GamePhase = 'title' | 'countdown' | 'playing' | 'paused' | 'revive' | 'gameover';
 export type FlowerType = 'blue' | 'violet' | 'gold';
 export type GapSize = 'short' | 'medium' | 'long' | 'void_long';
@@ -90,7 +91,7 @@ export const ASSET_PATHS = {
 /** Exact paths to all 3 uploaded audio assets */
 export const AUDIO_PATHS = {
   musicWings: '/assets/aistudio/wings_c20abba6.mp3',
-  sfxDeltapack: '/assets/aistudio/deltapack_a9f33db3.mp3',
+  sfxFlight: '/assets/aistudio/shoot_6deb7923.mp3',
   sfxShoot1: '/assets/aistudio/shoot1_f097084a.mp3',
 } as const;
 
@@ -410,4 +411,5 @@ export interface StoredProgress {
   dingBank: number;
   runner: RunnerId;
   musicEnabled: boolean;
+  locale: Locale;
 }

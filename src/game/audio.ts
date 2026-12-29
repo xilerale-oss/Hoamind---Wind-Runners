@@ -1,31 +1,35 @@
-import { AUDIO_PATHS, type FlowerType } from './types';
+import { AUDIO_PATHS, type FlowerType, type RunnerId } from './types';
 
 /**
  * Hybrid HTMLAudio + Web Audio engine for Hoamind - Wind Runners.
- * - Background music: wings.mp3 (looped, respects MUSIC ON/OFF toggle & persisted preference)
- * - Flight activation SFX: deltapack.mp3 (debounced/cooldown so rapid taps never stack or clip)
+ * - Background music: wings.mp3 (looped low bed, respects MUSIC ON/OFF & tab visibility)
+ * - Flight activation SFX: shoot.mp3 (debounced/cooldown so rapid taps never stack or clip)
  * - Magic beam salvo SFX: shoot1.mp3 (subtle pitch/gain variance per salvo)
- * - Plus crisp lightweight Web Audio cues for countdown, warnings, flower dings, footsteps & impacts.
+ * - Cohesive procedural Web Audio SFX routed through a dynamics compressor limiter so every
+ *   action, toggle, popup, pickup, and impact cuts crisply above the soundtrack without clipping.
  */
 class GameAudio {
   private ctx: AudioContext | null = null;
+  private sfxBus: GainNode | null = null;
+  private masterGain: GainNode | null = null;
   private musicEnabled = true;
   private musicDucked = false;
+  private tabHidden = false;
   private userUnlocked = false;
 
-  // Real uploaded background music track (wings.mp3)
+  // Real uploaded background music track (wings.mp3) — lowered bed so SFX pops clearly
   private musicEl: HTMLAudioElement | null = null;
-  private readonly MUSIC_VOL_FULL = 0.40;
-  private readonly MUSIC_VOL_DUCK = 0.18;
+  private readonly MUSIC_VOL_FULL = 0.18;
+  private readonly MUSIC_VOL_DUCK = 0.07;
 
-  // Decoded Web Audio buffers for zero-latency SFX playback (deltapack.mp3 & shoot1.mp3)
-  private deltapackBuffer: AudioBuffer | null = null;
+  // Decoded Web Audio buffers for zero-latency SFX playback (shoot.mp3 & shoot1.mp3)
+  private flightBuffer: AudioBuffer | null = null;
   private shootBuffer: AudioBuffer | null = null;
   private buffersLoading = false;
-  private lastDeltapackMs = 0;
-  private readonly DELTAPACK_COOLDOWN_MS = 190;
-  private activeDeltapackSource: AudioBufferSourceNode | null = null;
-  private activeDeltapackGain: GainNode | null = null;
+  private lastFlightMs = 0;
+  private readonly FLIGHT_COOLDOWN_MS = 190;
+  private activeFlightSource: AudioBufferSourceNode | null = null;
+  private activeFlightGain: GainNode | null = null;
 
   // Continuous filtered wind layer for responsive glide feel
   private windSource: AudioBufferSourceNode | null = null;
@@ -50,7 +54,7 @@ class GameAudio {
     if (!el) return;
     el.volume = this.musicDucked ? this.MUSIC_VOL_DUCK : this.MUSIC_VOL_FULL;
 
-    if (!this.musicEnabled) {
+    if (!this.musicEnabled || this.tabHidden) {
       if (!el.paused) el.pause();
       return;
     }
@@ -76,8 +80,46 @@ class GameAudio {
     }
   }
 
+  public setTabHidden(hidden: boolean): void {
+    this.tabHidden = hidden;
+    this.syncMusicPlayback();
+    if (hidden) {
+      this.stopWind();
+    }
+    if (this.ctx && this.masterGain) {
+      const target = hidden ? 0.0001 : 1.0;
+      this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.04);
+    }
+  }
+
   public isMusicEnabled(): boolean {
     return this.musicEnabled;
+  }
+
+  private ensureAudioGraph(): AudioNode | null {
+    if (!this.ctx) return null;
+    if (!this.masterGain || !this.sfxBus) {
+      const master = this.ctx.createGain();
+      master.gain.value = this.tabHidden ? 0.0001 : 1.0;
+
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -14;
+      limiter.knee.value = 18;
+      limiter.ratio.value = 6;
+      limiter.attack.value = 0.005;
+      limiter.release.value = 0.14;
+
+      const sfx = this.ctx.createGain();
+      sfx.gain.value = 1.0;
+
+      sfx.connect(limiter);
+      limiter.connect(master);
+      master.connect(this.ctx.destination);
+
+      this.sfxBus = sfx;
+      this.masterGain = master;
+    }
+    return this.sfxBus;
   }
 
   private loadSfxBuffers(): void {
@@ -97,10 +139,10 @@ class GameAudio {
     };
 
     void Promise.all([
-      loadOne(AUDIO_PATHS.sfxDeltapack),
+      loadOne(AUDIO_PATHS.sfxFlight),
       loadOne(AUDIO_PATHS.sfxShoot1),
-    ]).then(([delta, shoot]) => {
-      this.deltapackBuffer = delta;
+    ]).then(([flight, shoot]) => {
+      this.flightBuffer = flight;
       this.shootBuffer = shoot;
     });
   }
@@ -116,9 +158,10 @@ class GameAudio {
           this.ctx = new AudioCtx();
         }
       }
-      if (this.ctx && this.ctx.state === 'suspended') {
+      if (this.ctx && this.ctx.state === 'suspended' && !this.tabHidden) {
         void this.ctx.resume();
       }
+      this.ensureAudioGraph();
       this.ensureWindLoop();
       this.loadSfxBuffers();
       this.syncMusicPlayback();
@@ -127,20 +170,24 @@ class GameAudio {
     }
   }
 
-  private getContext(): AudioContext | null {
-    if (!this.ctx) return null;
+  private getContext(): { ctx: AudioContext; bus: AudioNode } | null {
+    if (!this.ctx || this.tabHidden) return null;
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-    return this.ctx;
+    const bus = this.ensureAudioGraph();
+    if (!bus) return null;
+    return { ctx: this.ctx, bus };
   }
 
   private ensureWindLoop(): void {
-    if (!this.ctx || this.windRunning) return;
+    const graph = this.getContext();
+    if (!graph || this.windRunning) return;
+    const { ctx, bus } = graph;
     try {
-      const sampleRate = this.ctx.sampleRate;
+      const sampleRate = ctx.sampleRate;
       const len = sampleRate * 2;
-      const buffer = this.ctx.createBuffer(1, len, sampleRate);
+      const buffer = ctx.createBuffer(1, len, sampleRate);
       const data = buffer.getChannelData(0);
       let b0 = 0;
       let b1 = 0;
@@ -153,21 +200,21 @@ class GameAudio {
         data[i] = (b0 + b1 + b2 + white * 0.08) * 0.45;
       }
 
-      const source = this.ctx.createBufferSource();
+      const source = ctx.createBufferSource();
       source.buffer = buffer;
       source.loop = true;
 
-      const filter = this.ctx.createBiquadFilter();
+      const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
       filter.frequency.value = 380;
       filter.Q.value = 0.9;
 
-      const gain = this.ctx.createGain();
+      const gain = ctx.createGain();
       gain.gain.value = 0.0001;
 
       source.connect(filter);
       filter.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(bus);
       source.start();
 
       this.windSource = source;
@@ -183,22 +230,22 @@ class GameAudio {
     if (!this.ctx || !this.windGain || !this.windFilter) return;
     const now = this.ctx.currentTime;
 
-    if (!active) {
+    if (!active || this.tabHidden) {
       this.windGain.gain.setTargetAtTime(0.0001, now, 0.08);
       return;
     }
 
     const speedFactor = Math.min(1, Math.abs(vy) / 480);
     if (onGround) {
-      this.windGain.gain.setTargetAtTime(0.012, now, 0.12);
+      this.windGain.gain.setTargetAtTime(0.020, now, 0.12);
       this.windFilter.frequency.setTargetAtTime(320, now, 0.12);
       this.windFilter.Q.setTargetAtTime(0.7, now, 0.1);
     } else if (holding) {
-      this.windGain.gain.setTargetAtTime(0.038 + speedFactor * 0.03, now, 0.05);
+      this.windGain.gain.setTargetAtTime(0.068 + speedFactor * 0.045, now, 0.05);
       this.windFilter.frequency.setTargetAtTime(680 + speedFactor * 480, now, 0.06);
       this.windFilter.Q.setTargetAtTime(1.3, now, 0.06);
     } else {
-      this.windGain.gain.setTargetAtTime(0.022 + speedFactor * 0.022, now, 0.08);
+      this.windGain.gain.setTargetAtTime(0.040 + speedFactor * 0.035, now, 0.08);
       this.windFilter.frequency.setTargetAtTime(420 + speedFactor * 240, now, 0.08);
       this.windFilter.Q.setTargetAtTime(1.0, now, 0.08);
     }
@@ -208,32 +255,34 @@ class GameAudio {
     if (this.ctx && this.windGain) {
       this.windGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.05);
     }
-    this.stopDeltapackFade();
+    this.stopFlightFade();
   }
 
-  private stopDeltapackFade(): void {
-    if (this.activeDeltapackGain && this.ctx) {
+  private stopFlightFade(): void {
+    if (this.activeFlightGain && this.ctx) {
       try {
-        this.activeDeltapackGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04);
+        this.activeFlightGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.04);
       } catch {
         // Ignore already-stopped node
       }
     }
-    this.activeDeltapackSource = null;
-    this.activeDeltapackGain = null;
+    this.activeFlightSource = null;
+    this.activeFlightGain = null;
   }
 
   public playCountdownTick(step: 3 | 2 | 1 | 0): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
     if (step > 0) {
       const freq = step === 3 ? 440 : step === 2 ? 523.25 : 659.25;
-      this.tone(ctx, 'sine', freq, now, 0.24, 0.11);
-      this.tone(ctx, 'triangle', freq * 2, now, 0.12, 0.032);
+      this.tone(ctx, bus, 'sine', freq, now, 0.25, 0.24);
+      this.tone(ctx, bus, 'triangle', freq * 2, now, 0.13, 0.08);
     } else {
       [659.25, 880, 1318.5].forEach((f, i) => {
-        this.tone(ctx, 'sine', f, now + i * 0.025, 0.34, 0.11);
+        this.tone(ctx, bus, 'sine', f, now + i * 0.028, 0.36, 0.24);
+        this.tone(ctx, bus, 'triangle', f * 1.5, now + i * 0.028, 0.18, 0.06);
       });
     }
   }
@@ -242,37 +291,38 @@ class GameAudio {
    * Alarming neon violet charge telegraph right before beam salvos fire (~0.72s).
    */
   public playBeamChargeWarning(salvoCount = 1): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
-    const intensity = Math.min(1.4, 0.88 + salvoCount * 0.16);
+    const intensity = Math.min(1.4, 0.92 + salvoCount * 0.16);
 
     const sweep = ctx.createOscillator();
     const sweepGain = ctx.createGain();
     sweep.type = 'sawtooth';
     sweep.frequency.setValueAtTime(240, now);
-    sweep.frequency.exponentialRampToValueAtTime(1040 + salvoCount * 140, now + 0.66);
+    sweep.frequency.exponentialRampToValueAtTime(1080 + salvoCount * 140, now + 0.66);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.frequency.setValueAtTime(480, now);
     filter.frequency.exponentialRampToValueAtTime(2200, now + 0.66);
-    filter.Q.value = 3.4;
+    filter.Q.value = 3.2;
 
     sweepGain.gain.setValueAtTime(0.0001, now);
-    sweepGain.gain.linearRampToValueAtTime(0.068 * intensity, now + 0.56);
+    sweepGain.gain.linearRampToValueAtTime(0.145 * intensity, now + 0.56);
     sweepGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.70);
 
     sweep.connect(filter);
     filter.connect(sweepGain);
-    sweepGain.connect(ctx.destination);
+    sweepGain.connect(bus);
     sweep.start(now);
     sweep.stop(now + 0.72);
 
     const pipTimes = [0, 0.22, 0.40, 0.54];
     pipTimes.forEach((off, idx) => {
       const freq = 780 + idx * 195 + salvoCount * 55;
-      this.tone(ctx, 'triangle', freq, now + off, 0.09, 0.06 * intensity);
+      this.tone(ctx, bus, 'triangle', freq, now + off, 0.095, 0.13 * intensity);
     });
   }
 
@@ -285,21 +335,23 @@ class GameAudio {
    * Triggered once per beam salvo with subtle pitch & gain variation.
    */
   public playArrowRayZip(salvoCount = 1): void {
-    const ctx = this.getContext();
-    if (ctx && this.shootBuffer) {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+
+    if (this.shootBuffer) {
       try {
         const src = ctx.createBufferSource();
         src.buffer = this.shootBuffer;
-        // Subtle pitch variance + slightly richer punch for multi-beam salvos
         const baseRate = 0.96 + (salvoCount - 1) * 0.03;
         src.playbackRate.value = baseRate + (Math.random() - 0.5) * 0.12;
 
         const gain = ctx.createGain();
-        const peak = Math.min(0.62, 0.42 + (salvoCount - 1) * 0.07 + (Math.random() - 0.5) * 0.05);
+        const peak = Math.min(0.88, 0.72 + (salvoCount - 1) * 0.08 + (Math.random() - 0.5) * 0.05);
         gain.gain.setValueAtTime(peak, ctx.currentTime);
 
         src.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(bus);
         src.start();
         return;
       } catch {
@@ -307,8 +359,6 @@ class GameAudio {
       }
     }
 
-    // Fallback only while shoot1.mp3 finishes decoding on first frame
-    if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -316,104 +366,110 @@ class GameAudio {
     osc.frequency.setValueAtTime(1750 + salvoCount * 140, now);
     osc.frequency.exponentialRampToValueAtTime(340, now + 0.16);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.055, now + 0.012);
+    gain.gain.linearRampToValueAtTime(0.14, now + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(bus);
     osc.start(now);
     osc.stop(now + 0.19);
   }
 
   public playFlowerDing(type: FlowerType): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
     const jitter = 0.96 + Math.random() * 0.08;
 
     if (type === 'blue') {
-      this.tone(ctx, 'sine', 900 * jitter, now, 0.13, 0.085);
-      this.tone(ctx, 'triangle', 1800 * jitter, now, 0.08, 0.032);
+      this.tone(ctx, bus, 'sine', 920 * jitter, now, 0.15, 0.21);
+      this.tone(ctx, bus, 'triangle', 1840 * jitter, now, 0.09, 0.08);
     } else if (type === 'violet') {
-      this.tone(ctx, 'sine', 740 * jitter, now, 0.22, 0.105);
-      this.tone(ctx, 'sine', 1108.7 * jitter, now + 0.045, 0.25, 0.09);
-      this.tone(ctx, 'triangle', 1480 * jitter, now + 0.045, 0.18, 0.038);
+      this.tone(ctx, bus, 'sine', 740 * jitter, now, 0.24, 0.24);
+      this.tone(ctx, bus, 'sine', 1108.7 * jitter, now + 0.045, 0.28, 0.21);
+      this.tone(ctx, bus, 'triangle', 1480 * jitter, now + 0.045, 0.20, 0.09);
     } else {
       const notes = [659.25, 880, 1174.66, 1567.98, 2093];
       notes.forEach((freq, idx) => {
         const t = now + idx * 0.046;
-        this.tone(ctx, 'sine', freq, t, 0.44, 0.12);
-        this.tone(ctx, 'triangle', freq * 2, t, 0.24, 0.035);
+        this.tone(ctx, bus, 'sine', freq, t, 0.46, 0.25);
+        this.tone(ctx, bus, 'triangle', freq * 2, t, 0.26, 0.085);
       });
     }
   }
 
   public playStep(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
-    this.tone(ctx, 'triangle', 124 + Math.random() * 26, now, 0.034, 0.022);
+    this.tone(ctx, bus, 'triangle', 128 + Math.random() * 28, now, 0.036, 0.055);
   }
 
   public playLand(onRoof = false): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
-    this.tone(ctx, 'triangle', onRoof ? 185 : 108, now, 0.075, 0.052);
-    this.tone(ctx, 'sine', onRoof ? 310 : 72, now, 0.06, 0.028);
+    this.tone(ctx, bus, 'triangle', onRoof ? 195 : 110, now, 0.085, 0.13);
+    this.tone(ctx, bus, 'sine', onRoof ? 330 : 74, now, 0.07, 0.08);
   }
 
   public playBrazierPass(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(160, now);
-    osc.frequency.exponentialRampToValueAtTime(80, now + 0.18);
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(82, now + 0.18);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.03, now + 0.04);
+    gain.gain.linearRampToValueAtTime(0.085, now + 0.04);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(bus);
     osc.start(now);
     osc.stop(now + 0.2);
   }
 
   /**
-   * Real uploaded hang-glider / flight activation SFX: deltapack.mp3
-   * Includes strict 190ms cooldown/debounce and cleanly replaces any prior activation to prevent stacking/clipping!
+   * Real uploaded hang-glider / flight activation SFX: shoot.mp3
+   * Includes strict 190ms cooldown/debounce and cleanly replaces any prior activation to prevent clipping.
    */
   public playWingLift(): void {
     const nowMs = performance.now();
-    if (nowMs - this.lastDeltapackMs < this.DELTAPACK_COOLDOWN_MS) return;
-    this.lastDeltapackMs = nowMs;
+    if (nowMs - this.lastFlightMs < this.FLIGHT_COOLDOWN_MS) return;
+    this.lastFlightMs = nowMs;
 
-    const ctx = this.getContext();
-    if (ctx && this.deltapackBuffer) {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+
+    if (this.flightBuffer) {
       try {
-        // Gently fade previous activation if still ringing
-        if (this.activeDeltapackGain && this.activeDeltapackSource) {
-          this.activeDeltapackGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.03);
+        if (this.activeFlightGain && this.activeFlightSource) {
+          this.activeFlightGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.025);
         }
 
         const src = ctx.createBufferSource();
-        src.buffer = this.deltapackBuffer;
+        src.buffer = this.flightBuffer;
         src.playbackRate.value = 0.97 + Math.random() * 0.07;
 
         const gain = ctx.createGain();
-        gain.gain.setValueAtTime(0.42, ctx.currentTime);
+        gain.gain.setValueAtTime(0.78, ctx.currentTime);
 
         src.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(bus);
         src.start();
 
-        this.activeDeltapackSource = src;
-        this.activeDeltapackGain = gain;
+        this.activeFlightSource = src;
+        this.activeFlightGain = gain;
         src.onended = () => {
-          if (this.activeDeltapackSource === src) {
-            this.activeDeltapackSource = null;
-            this.activeDeltapackGain = null;
+          if (this.activeFlightSource === src) {
+            this.activeFlightSource = null;
+            this.activeFlightGain = null;
           }
         };
         return;
@@ -422,67 +478,135 @@ class GameAudio {
       }
     }
 
-    if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(195, now);
-    osc.frequency.exponentialRampToValueAtTime(480, now + 0.09);
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.09);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.048, now + 0.015);
+    gain.gain.linearRampToValueAtTime(0.12, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.12);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(bus);
     osc.start(now);
     osc.stop(now + 0.13);
   }
 
   public playArrowImpact(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
-    this.tone(ctx, 'square', 260, now, 0.06, 0.042);
-    this.tone(ctx, 'triangle', 135, now, 0.1, 0.055);
+    this.tone(ctx, bus, 'square', 260, now, 0.065, 0.11);
+    this.tone(ctx, bus, 'triangle', 135, now, 0.11, 0.14);
   }
 
   public playCrash(): void {
     this.stopWind();
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(180, now);
-    osc.frequency.exponentialRampToValueAtTime(40, now + 0.4);
-    gain.gain.setValueAtTime(0.17, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.42);
+    osc.frequency.setValueAtTime(185, now);
+    osc.frequency.exponentialRampToValueAtTime(40, now + 0.42);
+    gain.gain.setValueAtTime(0.30, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.44);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(bus);
     osc.start(now);
-    osc.stop(now + 0.44);
-    this.tone(ctx, 'triangle', 460, now, 0.14, 0.08);
-    this.tone(ctx, 'square', 105, now + 0.04, 0.24, 0.06);
+    osc.stop(now + 0.46);
+    this.tone(ctx, bus, 'triangle', 460, now, 0.15, 0.18);
+    this.tone(ctx, bus, 'square', 105, now + 0.04, 0.25, 0.13);
+  }
+
+  public playGameOverSting(): void {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+    const now = ctx.currentTime;
+    const notes = [523.25, 440, 349.23, 261.63];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.09;
+      this.tone(ctx, bus, 'triangle', freq, t, 0.36, 0.18 - idx * 0.02);
+      this.tone(ctx, bus, 'sine', freq * 0.5, t, 0.42, 0.12);
+    });
   }
 
   public playRevive(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
     const now = ctx.currentTime;
     [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
-      this.tone(ctx, 'sine', freq, now + i * 0.05, 0.36, 0.095);
+      this.tone(ctx, bus, 'sine', freq, now + i * 0.05, 0.38, 0.22);
+      this.tone(ctx, bus, 'triangle', freq * 1.5, now + i * 0.05, 0.18, 0.06);
     });
   }
 
   public playUiClick(): void {
-    const ctx = this.getContext();
-    if (!ctx) return;
-    this.tone(ctx, 'triangle', 640, ctx.currentTime, 0.048, 0.045);
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+    const now = ctx.currentTime;
+    this.tone(ctx, bus, 'triangle', 720, now, 0.052, 0.14);
+    this.tone(ctx, bus, 'sine', 1080, now + 0.01, 0.036, 0.06);
+  }
+
+  public playToggle(on: boolean): void {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+    const now = ctx.currentTime;
+    if (on) {
+      this.tone(ctx, bus, 'sine', 520, now, 0.07, 0.13);
+      this.tone(ctx, bus, 'triangle', 780, now + 0.04, 0.08, 0.12);
+    } else {
+      this.tone(ctx, bus, 'sine', 660, now, 0.07, 0.12);
+      this.tone(ctx, bus, 'triangle', 440, now + 0.04, 0.08, 0.11);
+    }
+  }
+
+  public playPopupOpen(): void {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+    const now = ctx.currentTime;
+    this.tone(ctx, bus, 'sine', 440, now, 0.12, 0.12);
+    this.tone(ctx, bus, 'triangle', 660, now + 0.03, 0.14, 0.09);
+  }
+
+  public playPopupClose(): void {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+    const now = ctx.currentTime;
+    this.tone(ctx, bus, 'sine', 580, now, 0.10, 0.11);
+    this.tone(ctx, bus, 'triangle', 390, now + 0.025, 0.11, 0.08);
+  }
+
+  public playCharacterSelect(runner: RunnerId): void {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+    const now = ctx.currentTime;
+    if (runner === 'pampi') {
+      // Bright airy wind chime for Pampi
+      this.tone(ctx, bus, 'sine', 587.33, now, 0.16, 0.17);
+      this.tone(ctx, bus, 'triangle', 880, now + 0.045, 0.22, 0.13);
+    } else {
+      // Warm grounded chime for Jonsi
+      this.tone(ctx, bus, 'sine', 440, now, 0.18, 0.18);
+      this.tone(ctx, bus, 'triangle', 659.25, now + 0.05, 0.22, 0.13);
+    }
   }
 
   private tone(
     ctx: AudioContext,
+    bus: AudioNode,
     type: OscillatorType,
     freq: number,
     startTime: number,
@@ -497,7 +621,7 @@ class GameAudio {
     gain.gain.linearRampToValueAtTime(peakGain, startTime + 0.008);
     gain.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(bus);
     osc.start(startTime);
     osc.stop(startTime + duration + 0.01);
   }

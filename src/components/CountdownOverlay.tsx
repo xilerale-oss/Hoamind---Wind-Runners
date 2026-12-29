@@ -1,9 +1,15 @@
+import { TRANSLATIONS } from '../game/i18n';
+import type { Locale } from '../game/types';
+
 interface CountdownOverlayProps {
   value: 3 | 2 | 1 | 0;
+  locale: Locale;
 }
 
-export function CountdownOverlay({ value }: CountdownOverlayProps) {
+export function CountdownOverlay({ value, locale }: CountdownOverlayProps) {
   const isGo = value === 0;
+  const goLabel = TRANSLATIONS[locale].countdown.go;
+
   return (
     <div
       className="fixed inset-0 z-20 pointer-events-none flex items-center justify-center"
@@ -24,7 +30,7 @@ export function CountdownOverlay({ value }: CountdownOverlayProps) {
                 : 'text-7xl sm:text-8xl text-[#fff5d0]'
             }`}
           >
-            {isGo ? 'GO!' : value}
+            {isGo ? goLabel : value}
           </span>
         </div>
       </div>
