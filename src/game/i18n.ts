@@ -26,6 +26,7 @@ export interface Translations {
     blueLotusTitle: string;
     violetLotusTitle: string;
     goldLotusTitle: string;
+    auraLabel: string;
     pauseAria: string;
     musicOnAria: string;
     musicOffAria: string;
@@ -92,6 +93,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       blueLotusTitle: 'Blue Lotus (10)',
       violetLotusTitle: 'Violet Lotus (100)',
       goldLotusTitle: 'Gold Lotus (10,000)',
+      auraLabel: 'Aura',
       pauseAria: 'Pause game',
       musicOnAria: 'Turn music off',
       musicOffAria: 'Turn music on',
@@ -161,6 +163,7 @@ export const TRANSLATIONS: Record<Locale, Translations> = {
       blueLotusTitle: 'Hoa Xanh (10)',
       violetLotusTitle: 'Hoa Tím (100)',
       goldLotusTitle: 'Hoa Vàng (10.000)',
+      auraLabel: 'Khiên',
       pauseAria: 'Tạm dừng',
       musicOnAria: 'Tắt nhạc nền',
       musicOffAria: 'Bật nhạc nền',

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ARROW_FLOWER_CLEARANCE,
+  MIN_LANDING_APRON,
   MIN_STRUCTURE_CLEARANCE,
   buildNextIslandPlan,
   createDirectorState,
@@ -19,10 +20,13 @@ import {
   getDifficultyTier,
   getNextReviveCost,
   getWalkableArchRoofY,
+  getWalkableRoofY,
+  isBrazierKind,
   isSupportedByGround,
   stepPlayerPhysics,
 } from './rules';
 import {
+  AUDIO_PATHS,
   GAP_LENGTHS,
   GROUND_ART,
   MAP_CROPS,
@@ -136,19 +140,40 @@ test('safe opening grace island has zero hazards, zero braziers, zero beams, and
   let sawLongVoid = false;
   let sawLongBridge = false;
   let sawGold = false;
+  let sawHouse = false;
+  let sawTower = false;
+  let sawAura = false;
+  let prevGroupId = '';
   const seenLayouts = new Set<string>();
+  const seenGroups = new Set<string>();
 
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 60; i++) {
     const plan = buildNextIslandPlan(state, i * 3.5, rng);
     const tiles = plan.groundTiles;
     seenLayouts.add(plan.flowerLayoutId);
+    seenGroups.add(plan.groupId);
+
+    assert.notEqual(
+      plan.groupId,
+      prevGroupId,
+      `consecutive duplicate chunk group detected at island ${i}: ${plan.groupId}`,
+    );
+    prevGroupId = plan.groupId;
 
     if (i === 0) {
       assert.equal(plan.isSafeGrace, true);
+      assert.equal(plan.groupId, 'GATE_WARMUP');
       assert.equal(tiles[0].tileKind, 'ground_start_gate', 'first island must start with ground_start_gate');
       assert.equal(plan.obstacles.length, 0, 'opening grace island must have ZERO obstacles/braziers');
       assert.equal(plan.arrows.length, 0, 'opening grace island must have ZERO magic beams');
       assert.ok(plan.flowers.length >= 6, 'opening grace island welcomes player with flower ribbon');
+      const solidLen = tiles
+        .filter((t) => !t.isBridgeDeck)
+        .reduce((acc, t) => acc + t.w, 0);
+      assert.ok(
+        solidLen / WORLD.SCROLL_SPEED >= 4.8,
+        `opening grace corridor should last ~5s, got ${(solidLen / WORLD.SCROLL_SPEED).toFixed(2)}s`,
+      );
     } else {
       assert.equal(tiles[0].tileKind, 'ground_start_left_gap', 'subsequent islands start with ground_start_left_gap');
     }
@@ -167,7 +192,40 @@ test('safe opening grace island has zero hazards, zero braziers, zero beams, and
       if (plan.gapWidthAfter === GROUND_ART.BRIDGE_LONG_W) sawLongBridge = true;
     }
 
-    if (plan.flowers.some((f) => f.type === 'gold')) sawGold = true;
+    const islandGoldCount = plan.flowers.filter((f) => f.type === 'gold').length;
+    assert.ok(
+      islandGoldCount <= 1,
+      `gold lotuses must not clump randomly (got ${islandGoldCount} in ${plan.id})`,
+    );
+    if (islandGoldCount > 0) sawGold = true;
+
+    if (plan.obstacles.some((o) => o.kind === 'house_solid')) sawHouse = true;
+    if (plan.obstacles.some((o) => o.kind === 'watchtower_solid')) sawTower = true;
+    if (plan.auraPortals.length > 0) sawAura = true;
+
+    // Verify archway islands include BOTH low ground-skimming trail & high roof arc
+    const archPlan = plan.obstacles.find((o) => o.kind === 'archway_passable');
+    if (archPlan) {
+      const archRoofY = MAP_CROPS.archway.rooftopWalkOffsetY;
+      const hasLowTrail = plan.flowers.some(
+        (f) => f.dx >= archPlan.dx && f.dx <= archPlan.dx + MAP_CROPS.archway.renderedW && f.yOffset >= -60,
+      );
+      const hasHighArc = plan.flowers.some(
+        (f) => f.dx >= archPlan.dx && f.dx <= archPlan.dx + MAP_CROPS.archway.renderedW && f.yOffset < archRoofY,
+      );
+      assert.ok(hasLowTrail, `archway in ${plan.id} missing low opening flower trail`);
+      assert.ok(hasHighArc, `archway in ${plan.id} missing high roof arc`);
+    }
+
+    // Verify gap/bridge flower choreography (leading entry / jump arcs)
+    const solidEnd = tiles
+      .filter((t) => !t.isBridgeDeck)
+      .reduce((acc, t) => acc + t.w, 0);
+    const gapFlowers = plan.flowers.filter((f) => f.dx >= solidEnd - 85);
+    assert.ok(
+      gapFlowers.length >= (plan.gapKindAfter === 'bridge' ? 5 : 3),
+      `expected rich gap/bridge flower arc in ${plan.id}, got ${gapFlowers.length}`,
+    );
 
     for (const f of plan.flowers) {
       for (const a of plan.arrows) {
@@ -176,6 +234,12 @@ test('safe opening grace island has zero hazards, zero braziers, zero beams, and
     }
 
     const sorted = [...plan.obstacles].sort((a, b) => a.dx - b.dx);
+    if (sorted.length > 0 && i > 0) {
+      assert.ok(
+        sorted[0].dx >= MIN_LANDING_APRON,
+        `first obstacle in ${plan.id} violates MIN_LANDING_APRON: dx=${sorted[0].dx}`,
+      );
+    }
     for (let j = 1; j < sorted.length; j++) {
       const prev = sorted[j - 1];
       const prevGeo = buildObstacleGeometry(prev.kind, prev.dx, prev.yOffset);
@@ -184,13 +248,32 @@ test('safe opening grace island has zero hazards, zero braziers, zero beams, and
         spacing >= MIN_STRUCTURE_CLEARANCE - 1,
         `obstacles too close in ${plan.id}: spacing=${spacing}`,
       );
+      if (prev.kind === 'archway_passable') {
+        assert.ok(!isBrazierKind(sorted[j].kind) || spacing >= MIN_STRUCTURE_CLEARANCE - 1);
+      }
+    }
+
+    // Verify no brazier overlaps an archway throat
+    const arches = plan.obstacles.filter((o) => o.kind === 'archway_passable');
+    const braziers = plan.obstacles.filter((o) => isBrazierKind(o.kind));
+    for (const arch of arches) {
+      const aGeo = buildObstacleGeometry('archway_passable', arch.dx, arch.yOffset);
+      for (const brz of braziers) {
+        const bGeo = buildObstacleGeometry(brz.kind, brz.dx, brz.yOffset);
+        const overlapsX = bGeo.x < aGeo.x + aGeo.w && bGeo.x + bGeo.w > aGeo.x;
+        assert.equal(overlapsX, false, `brazier overlaps archway throat in ${plan.id}`);
+      }
     }
   }
 
   assert.ok(sawLongVoid, 'expected at least one unbridged long void stretch across Tiers 2-4');
   assert.ok(sawLongBridge, 'expected at least one long bridged stretch across Tiers 2-4');
   assert.ok(sawGold, 'expected deliberate Gold Lotus placements across run');
+  assert.ok(sawHouse, 'expected house_solid structure across run');
+  assert.ok(sawTower, 'expected watchtower_solid structure across run');
+  assert.ok(sawAura, 'expected Diamond Aura Portal spawns across run');
   assert.ok(seenLayouts.size >= 5, `expected diversified flower layouts, saw ${seenLayouts.size}`);
+  assert.ok(seenGroups.size >= 6, `expected varied chunk groups, saw ${seenGroups.size}`);
 });
 
 test('archway roof is strictly non-lethal and walkable while tower & braziers anchor flush to groundY', () => {
@@ -244,6 +327,132 @@ test('archway roof is strictly non-lethal and walkable while tower & braziers an
   assert.equal(pedB.y + pedB.h, WORLD.GROUND_Y);
   assert.ok(pedB.h > lowB.h);
   assert.ok(MAP_CROPS.archway.openingClearanceH > WORLD.PLAYER_HEIGHT + 24);
+});
+
+test('house_solid and watchtower_solid have flush bases, impassable lower bodies, and safe walkable roofs', () => {
+  // House anchored flush to GROUND_Y
+  const houseGeo = buildObstacleGeometry('house_solid', 200, 0);
+  assert.equal(houseGeo.y + houseGeo.h, WORLD.GROUND_Y, 'house base must sit flush on GROUND_Y');
+  assert.equal(houseGeo.solidForArrows, true);
+
+  const houseRoofY = WORLD.GROUND_Y + MAP_CROPS.house.rooftopWalkOffsetY;
+  assert.ok(
+    houseGeo.hitbox.y > houseRoofY + 12,
+    `house wall hitbox top (${houseGeo.hitbox.y}) must stay strictly below roof deck (${houseRoofY})`,
+  );
+  assert.equal(houseGeo.hitbox.y + houseGeo.hitbox.h, WORLD.GROUND_Y, 'house wall reaches ground');
+
+  const houseObs: Obstacle = {
+    active: true,
+    kind: 'house_solid',
+    x: houseGeo.x,
+    y: houseGeo.y,
+    w: houseGeo.w,
+    h: houseGeo.h,
+    hitbox: houseGeo.hitbox,
+    solidForArrows: true,
+    animPhase: 0,
+  };
+
+  assert.equal(getWalkableRoofY(WORLD.PLAYER_X, [houseObs], houseRoofY - 10), houseRoofY);
+
+  const pHouse = createInitialPlayer();
+  pHouse.x = WORLD.PLAYER_X;
+  pHouse.y = houseRoofY - 10;
+  pHouse.vy = 180;
+  pHouse.onGround = false;
+  const houseLand = stepPlayerPhysics(pHouse, 0.08, solidFloor, WORLD.SCROLL_SPEED, [houseObs]);
+  assert.equal(houseLand.justLanded, true);
+  assert.equal(houseLand.landedOnRoof, true);
+  assert.equal(pHouse.y, houseRoofY);
+  assert.equal(pHouse.onGround, true);
+
+  // Stepping off house roof drops cleanly under gravity
+  houseObs.x -= 900;
+  stepPlayerPhysics(pHouse, 0.016, solidFloor, WORLD.SCROLL_SPEED, [houseObs]);
+  assert.equal(pHouse.onGround, false);
+  assert.ok(pHouse.vy > 0);
+
+  // Watchtower summit deck is safe one-way walkable while side body stays impassable
+  const towerGeo = buildObstacleGeometry('watchtower_solid', WORLD.PLAYER_X - 88, 0);
+  assert.equal(towerGeo.y + towerGeo.h, WORLD.GROUND_Y, 'tower base must sit flush on GROUND_Y');
+  const towerRoofY = WORLD.GROUND_Y + MAP_CROPS.tower.rooftopWalkOffsetY;
+  assert.ok(
+    towerGeo.hitbox.y > towerRoofY + 30,
+    `tower body hitbox top (${towerGeo.hitbox.y}) must stay well below summit roof (${towerRoofY})`,
+  );
+  assert.ok(towerGeo.hitbox.w > 80 && towerGeo.hitbox.h > 200, 'tower body remains impassable');
+
+  const towerObs: Obstacle = {
+    active: true,
+    kind: 'watchtower_solid',
+    x: towerGeo.x,
+    y: towerGeo.y,
+    w: towerGeo.w,
+    h: towerGeo.h,
+    hitbox: towerGeo.hitbox,
+    solidForArrows: true,
+    animPhase: 0,
+  };
+
+  assert.equal(getWalkableRoofY(WORLD.PLAYER_X, [towerObs], towerRoofY - 8), towerRoofY);
+  const pTower = createInitialPlayer();
+  pTower.x = WORLD.PLAYER_X;
+  pTower.y = towerRoofY - 8;
+  pTower.vy = 160;
+  pTower.onGround = false;
+  const towerLand = stepPlayerPhysics(pTower, 0.08, solidFloor, WORLD.SCROLL_SPEED, [towerObs]);
+  assert.equal(towerLand.justLanded, true);
+  assert.equal(towerLand.landedOnRoof, true);
+  assert.equal(pTower.y, towerRoofY);
+  assert.equal(pTower.onGround, true);
+});
+
+test('isBrazierKind classifies all braziers and stepPlayerPhysics counts down auraTimer', () => {
+  assert.equal(isBrazierKind('brazier_low'), true);
+  assert.equal(isBrazierKind('brazier_pedestal'), true);
+  assert.equal(isBrazierKind('brazier_ground'), true);
+  assert.equal(isBrazierKind('brazier_parapet'), true);
+  assert.equal(isBrazierKind('brazier_rooftop'), true);
+  assert.equal(isBrazierKind('house_solid'), false);
+  assert.equal(isBrazierKind('watchtower_solid'), false);
+  assert.equal(isBrazierKind('archway_passable'), false);
+
+  const p = createInitialPlayer();
+  assert.equal(p.auraTimer, 0);
+  p.auraTimer = 5.0;
+  stepPlayerPhysics(p, 0.05, solidFloor);
+  assert.ok(Math.abs(p.auraTimer - 4.95) < 1e-6, `expected auraTimer 4.95, got ${p.auraTimer}`);
+  // Ensure auraTimer clamps cleanly at 0
+  p.auraTimer = 0.02;
+  stepPlayerPhysics(p, 0.05, solidFloor);
+  assert.equal(p.auraTimer, 0);
+
+  // Split brazier hitboxes: upper flameHitbox is strictly ABOVE solid stone base hitbox
+  for (const kind of ['brazier_low', 'brazier_pedestal', 'brazier_rooftop'] as const) {
+    const g = buildObstacleGeometry(kind, 400, 0);
+    assert.ok(g.flameHitbox && g.flameHitbox.w > 0 && g.flameHitbox.h > 0, `${kind} must define flameHitbox`);
+    assert.ok(g.hitbox.w > 0 && g.hitbox.h > 0, `${kind} must keep solid base hitbox`);
+    assert.ok(
+      g.flameHitbox!.y < g.hitbox.y && g.flameHitbox!.y + g.flameHitbox!.h <= g.hitbox.y + 4,
+      `${kind} flameHitbox must sit above solid stone base hitbox`,
+    );
+  }
+
+  // Solid structures must have NO flameHitbox (zero diamond-shield wall immunity)
+  assert.equal(buildObstacleGeometry('house_solid', 200, 0).flameHitbox, undefined);
+  assert.equal(buildObstacleGeometry('watchtower_solid', 200, 0).flameHitbox, undefined);
+  assert.equal(buildObstacleGeometry('spiked_gate', 200, 0).flameHitbox, undefined);
+});
+
+test('audio paths point exclusively to active uploaded MP3 files without legacy delta references', () => {
+  assert.equal(AUDIO_PATHS.musicWings, '/assets/aistudio/wings_c20abba6.mp3');
+  assert.equal(AUDIO_PATHS.sfxDeltaPower, '/assets/aistudio/delta-power_3d544907.mp3');
+  assert.equal(AUDIO_PATHS.sfxShoot1, '/assets/aistudio/shoot1_f097084a.mp3');
+  assert.equal(AUDIO_PATHS.sfxPower, '/assets/aistudio/power_bafc353e.mp3');
+  assert.equal(AUDIO_PATHS.sfxVictory, '/assets/aistudio/hoamind-victory_28850a77.mp3');
+  const joined = Object.values(AUDIO_PATHS).join(' ');
+  assert.equal(/delta_7b66|deltapack|shoot\.mp3/i.test(joined), false);
 });
 
 test('beam salvo generator guarantees >= MIN_BEAM_CORRIDOR_PX passable gaps for 1, 2, and 3 simultaneous beams', () => {

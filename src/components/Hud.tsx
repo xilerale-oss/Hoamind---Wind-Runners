@@ -1,4 +1,12 @@
-import { Maximize2, Minimize2, Pause, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import {
+  Maximize2,
+  Minimize2,
+  Pause,
+  ShieldCheck,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { TRANSLATIONS } from '../game/i18n';
 import type { HudSnapshot, Locale } from '../game/types';
 import { FlowerSpriteIcon } from './SpriteCropImg';
@@ -127,6 +135,39 @@ export function Hud({
               </span>
             </div>
           </div>
+
+          {/* Active 5s Diamond Aura Shield Timer Badge */}
+          {hud.auraTimeLeft > 0 && (
+            <div
+              className={`stone-frame-violet chamfer-sm ${
+                hud.auraTimeLeft < 1.2 ? 'animate-pulse' : ''
+              }`}
+              data-testid="hud-aura-timer"
+            >
+              <div className="stone-inner chamfer-sm px-3 py-1.5 flex flex-col gap-1 min-w-[96px]">
+                <div className="flex items-center justify-between gap-2 leading-none">
+                  <span className="flex items-center gap-1 font-ui text-[10px] font-bold uppercase tracking-[0.12em] text-[#9bf5ff]">
+                    <ShieldCheck className="w-3.5 h-3.5 text-[#9bf5ff]" aria-hidden="true" />
+                    {t.auraLabel}
+                  </span>
+                  <span className="font-num font-bold text-xs text-[#ffffff]">
+                    {hud.auraTimeLeft.toFixed(1)}s
+                  </span>
+                </div>
+                <div className="h-1.5 w-full bg-[#0e1b2f] overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-[#67e8f9] via-[#c4b5fd] to-[#fde047] transition-[width] duration-75"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (hud.auraTimeLeft / Math.max(0.1, hud.auraDuration)) * 100),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Top-Right Touch-Friendly Music, Fullscreen & Pause Controls */}

@@ -6,6 +6,7 @@ import {
   WORLD,
   type ArrowRay,
   type ArrowWarning,
+  type AuraPortal,
   type DecorElement,
   type Flower,
   type GroundSegment,
@@ -28,6 +29,7 @@ export interface RenderSceneState {
   arrows: ArrowRay[];
   warnings: ArrowWarning[];
   flowers: Flower[];
+  auraPortals: AuraPortal[];
   particles: Particle[];
   popups: ScorePopup[];
   shakeX: number;
@@ -260,6 +262,18 @@ function drawObstacleBack(ctx: CanvasRenderingContext2D, obs: Obstacle, time: nu
     return;
   }
 
+  if (obs.kind === 'house_solid') {
+    const sheet = sprites?.sheet_house;
+    if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
+    const c = MAP_CROPS.house;
+    ctx.fillStyle = 'rgba(20, 18, 28, 0.30)';
+    ctx.beginPath();
+    ctx.ellipse(x + obs.w * 0.5, gy + 2, obs.w * 0.44, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
+    return;
+  }
+
   if (obs.kind === 'brazier_low' || obs.kind === 'brazier_ground') {
     const sheet = sprites?.sheet_low_brazier_pedestal_brazier;
     if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
@@ -268,6 +282,30 @@ function drawObstacleBack(ctx: CanvasRenderingContext2D, obs: Obstacle, time: nu
     ctx.beginPath();
     ctx.ellipse(x + obs.w * 0.5, gy + 1, obs.w * 0.38, 5, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (obs.flameExtinguished) {
+      // Flame quenched by Diamond Aura — solid stone bowl stays intact & lethal!
+      const cutFrac = 0.46;
+      const srcY = c.sy + Math.round(c.sh * cutFrac);
+      const srcH = c.sh - Math.round(c.sh * cutFrac);
+      const dstY = y + Math.round(obs.h * cutFrac);
+      const dstH = obs.h - Math.round(obs.h * cutFrac);
+      ctx.drawImage(sheet, c.sx, srcY, c.sw, srcH, x, dstY, obs.w, dstH);
+      const puff = ctx.createRadialGradient(
+        x + obs.w * 0.5,
+        dstY - 2,
+        2,
+        x + obs.w * 0.5,
+        dstY - 2,
+        26,
+      );
+      puff.addColorStop(0, 'rgba(155, 248, 255, 0.42)');
+      puff.addColorStop(1, 'rgba(155, 248, 255, 0)');
+      ctx.fillStyle = puff;
+      ctx.beginPath();
+      ctx.arc(x + obs.w * 0.5, dstY - 2, 26, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
     drawBrazierGlow(ctx, x + obs.w * 0.5, y + obs.h * 0.34, 48, time, obs.animPhase);
     ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
     return;
@@ -281,6 +319,30 @@ function drawObstacleBack(ctx: CanvasRenderingContext2D, obs: Obstacle, time: nu
     ctx.beginPath();
     ctx.ellipse(x + obs.w * 0.5, gy + 2, obs.w * 0.42, 6, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (obs.flameExtinguished) {
+      // Flame quenched by Diamond Aura — solid stone pedestal stays intact & lethal!
+      const cutFrac = 0.24;
+      const srcY = c.sy + Math.round(c.sh * cutFrac);
+      const srcH = c.sh - Math.round(c.sh * cutFrac);
+      const dstY = y + Math.round(obs.h * cutFrac);
+      const dstH = obs.h - Math.round(obs.h * cutFrac);
+      ctx.drawImage(sheet, c.sx, srcY, c.sw, srcH, x, dstY, obs.w, dstH);
+      const puff = ctx.createRadialGradient(
+        x + obs.w * 0.5,
+        dstY - 4,
+        2,
+        x + obs.w * 0.5,
+        dstY - 4,
+        30,
+      );
+      puff.addColorStop(0, 'rgba(155, 248, 255, 0.44)');
+      puff.addColorStop(1, 'rgba(155, 248, 255, 0)');
+      ctx.fillStyle = puff;
+      ctx.beginPath();
+      ctx.arc(x + obs.w * 0.5, dstY - 4, 30, 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
     drawBrazierGlow(ctx, x + obs.w * 0.5, y + obs.h * 0.16, 56, time, obs.animPhase);
     ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
   }
@@ -497,6 +559,91 @@ function drawFlowers(ctx: CanvasRenderingContext2D, flowers: Flower[], time: num
   }
 }
 
+/** Collectible Diamond Aura Portal (aegis_diamond_portal) — grants 5s beam & brazier immunity */
+function drawAuraPortals(
+  ctx: CanvasRenderingContext2D,
+  portals: AuraPortal[],
+  time: number,
+): void {
+  for (let i = 0; i < portals.length; i++) {
+    const p = portals[i];
+    if (!p.active || p.x < -90 || p.x > WORLD.WIDTH + 90) continue;
+
+    const bob = Math.sin(time * 4.2 + p.phase) * 7;
+    const pulse = 0.86 + Math.sin(time * 6.5 + p.phase) * 0.14;
+    const px = p.x;
+    const py = p.y + bob;
+    const r = p.radius * pulse;
+
+    ctx.save();
+    ctx.translate(px, py);
+
+    // Wide translucent cyan-violet halo
+    const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, r * 1.9);
+    halo.addColorStop(0, 'rgba(220, 252, 255, 0.58)');
+    halo.addColorStop(0.4, 'rgba(92, 226, 255, 0.34)');
+    halo.addColorStop(0.72, 'rgba(176, 108, 255, 0.22)');
+    halo.addColorStop(1, 'rgba(120, 200, 255, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Outer translucent spinning diamond frame
+    ctx.save();
+    ctx.rotate(Math.sin(time * 1.8 + p.phase) * 0.14);
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 1.18);
+    ctx.lineTo(r * 0.92, 0);
+    ctx.lineTo(0, r * 1.18);
+    ctx.lineTo(-r * 0.92, 0);
+    ctx.closePath();
+    const fillGrad = ctx.createLinearGradient(-r, -r, r, r);
+    fillGrad.addColorStop(0, 'rgba(166, 248, 255, 0.42)');
+    fillGrad.addColorStop(0.5, 'rgba(232, 180, 255, 0.32)');
+    fillGrad.addColorStop(1, 'rgba(104, 212, 255, 0.48)');
+    ctx.fillStyle = fillGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(230, 252, 255, 0.95)';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Inner glowing crystal diamond facet
+    const ir = r * 0.62;
+    ctx.beginPath();
+    ctx.moveTo(0, -ir * 1.18);
+    ctx.lineTo(ir * 0.92, 0);
+    ctx.lineTo(0, ir * 1.18);
+    ctx.lineTo(-ir * 0.92, 0);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 232, 148, 0.92)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Bright center star cross
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -ir * 0.65);
+    ctx.lineTo(3.5, 0);
+    ctx.lineTo(0, ir * 0.65);
+    ctx.lineTo(-3.5, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-ir * 0.5, 0);
+    ctx.lineTo(0, -3.2);
+    ctx.lineTo(ir * 0.5, 0);
+    ctx.lineTo(0, 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+  }
+}
+
 function drawPlayer(
   ctx: CanvasRenderingContext2D,
   runner: RunnerId,
@@ -511,21 +658,31 @@ function drawPlayer(
   const airSheet = runner === 'pampi' ? sprites.pampiAir : sprites.jonsiAir;
   const crops = SPRITE_CROPS[runner];
 
-  // Dynamic contact shadow: anchor cleanly on archway roof if running/landing above it, else GROUND_Y
+  // Dynamic contact shadow: anchor cleanly on archway, house, or watchtower roof when above it
   let shadowSurfaceY: number = WORLD.GROUND_Y;
-  const roofY = WORLD.GROUND_Y + MAP_CROPS.archway.rooftopWalkOffsetY;
-  const inset = MAP_CROPS.archway.rooftopInsetX;
   for (let i = 0; i < obstacles.length; i++) {
     const obs = obstacles[i];
+    if (!obs.active) continue;
+    let roofY: number | null = null;
+    let inset = 0;
+    if (obs.kind === 'archway_passable') {
+      roofY = WORLD.GROUND_Y + MAP_CROPS.archway.rooftopWalkOffsetY;
+      inset = MAP_CROPS.archway.rooftopInsetX;
+    } else if (obs.kind === 'house_solid') {
+      roofY = WORLD.GROUND_Y + MAP_CROPS.house.rooftopWalkOffsetY;
+      inset = MAP_CROPS.house.rooftopInsetX;
+    } else if (obs.kind === 'watchtower_solid') {
+      roofY = WORLD.GROUND_Y + MAP_CROPS.tower.rooftopWalkOffsetY;
+      inset = MAP_CROPS.tower.rooftopInsetX;
+    }
     if (
-      obs.active &&
-      obs.kind === 'archway_passable' &&
+      roofY !== null &&
       player.x >= obs.x + inset &&
       player.x <= obs.x + obs.w - inset &&
-      player.y <= roofY + 14
+      player.y <= roofY + 18 &&
+      roofY < shadowSurfaceY
     ) {
       shadowSurfaceY = roofY;
-      break;
     }
   }
 
@@ -580,6 +737,54 @@ function drawPlayer(
   }
 
   ctx.restore();
+
+  if (player.auraTimer > 0 && player.alive) {
+    // Active 5-second Diamond Aura Portal shield VFX around runner (blinks softly in final 1.2s)
+    const expiringSoon = player.auraTimer < 1.2;
+    const blink = expiringSoon ? 0.45 + Math.abs(Math.sin(time * 20)) * 0.55 : 1.0;
+    const pulse = 1 + Math.sin(time * 9) * 0.045;
+    const cy = player.y - 44;
+    const rx = 44 * pulse;
+    const ry = 56 * pulse;
+
+    ctx.save();
+    ctx.translate(player.x, cy);
+    ctx.globalAlpha = blink;
+
+    // Soft translucent cyan-violet energy aura fill
+    const auraGrad = ctx.createRadialGradient(0, 0, 12, 0, 0, ry * 1.15);
+    auraGrad.addColorStop(0, 'rgba(130, 244, 255, 0.08)');
+    auraGrad.addColorStop(0.65, 'rgba(104, 224, 255, 0.24)');
+    auraGrad.addColorStop(1, 'rgba(190, 118, 255, 0.42)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, -ry);
+    ctx.lineTo(rx, 0);
+    ctx.lineTo(0, ry);
+    ctx.lineTo(-rx, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp luminous outer diamond barrier stroke
+    ctx.strokeStyle = 'rgba(220, 252, 255, 0.92)';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    // Subtle counter-pulsing inner golden-white facet diamond
+    const irx = rx * 0.78;
+    const iry = ry * 0.78;
+    ctx.strokeStyle = 'rgba(255, 232, 148, 0.58)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, -iry);
+    ctx.lineTo(irx, 0);
+    ctx.lineTo(0, iry);
+    ctx.lineTo(-irx, 0);
+    ctx.closePath();
+    ctx.stroke();
+
+    ctx.restore();
+  }
 
   if (player.invulnTimer > 0 && player.alive) {
     ctx.save();
@@ -645,10 +850,11 @@ export function renderGameFrame(ctx: CanvasRenderingContext2D, state: RenderScen
     drawObstacleBack(ctx, state.obstacles[i], state.time);
   }
 
-  // 4. Crystal lotus flowers
+  // 4. Crystal lotus flowers & Diamond Aura Portals
   drawFlowers(ctx, state.flowers, state.time);
+  drawAuraPortals(ctx, state.auraPortals, state.time);
 
-  // 5. Runner (contact shadow locks to archway roof when atop!)
+  // 5. Runner (contact shadow locks to archway/house/tower roof when atop!)
   drawPlayer(ctx, state.runner, state.player, state.obstacles, state.time);
 
   // 6. Archway front roof/lintel pass (skipped when runner is atop or above roof!)

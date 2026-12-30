@@ -4,6 +4,7 @@ import {
   GROUND_ART,
   MAP_CROPS,
   WORLD,
+  type ChunkGroupId,
   type FlowerLayoutId,
   type FlowerType,
   type GroundTileKind,
@@ -29,6 +30,11 @@ export interface IslandFlowerPlan {
   yOffset: number;
 }
 
+export interface IslandAuraPortalPlan {
+  dx: number;
+  yOffset: number;
+}
+
 export interface IslandArrowPlan {
   delay: number;
   yOffset: number;
@@ -37,6 +43,7 @@ export interface IslandArrowPlan {
 
 export interface IslandPlan {
   id: string;
+  groupId: ChunkGroupId;
   tier: 1 | 2 | 3 | 4;
   isSafeGrace: boolean;
   gapKindAfter: 'open' | 'bridge';
@@ -45,6 +52,7 @@ export interface IslandPlan {
   groundTiles: IslandGroundPlan[];
   obstacles: IslandObstaclePlan[];
   flowers: IslandFlowerPlan[];
+  auraPortals: IslandAuraPortalPlan[];
   arrows: IslandArrowPlan[];
   totalSpan: number; // Including gapWidthAfter so next island snaps flush!
 }
@@ -52,17 +60,19 @@ export interface IslandPlan {
 export interface IslandDirectorState {
   islandsSpawned: number;
   lastMidCount: number;
-  lastBeatId: string;
+  lastGroupId: ChunkGroupId | '';
+  recentGroups: ChunkGroupId[];
   lastFlowerLayoutId: FlowerLayoutId | '';
   lastGapKind: 'open' | 'bridge';
   sameGapStreak: number;
   longVoidCooldown: number;
-  patternChainRemaining: number;
-  activeGrammarSeries: 'none' | 'bridge_run' | 'open_sprint' | 'ruin_gauntlet';
+  auraCooldown: number;
 }
 
 /** Minimum horizontal clearance between structures/obstacles so sightlines stay crisp & fair */
 export const MIN_STRUCTURE_CLEARANCE = 240;
+/** Minimum landing apron from left edge of any island so no tower/house blocks a bridge landing */
+export const MIN_LANDING_APRON = 280;
 /** Vertical beam-to-flower clearance band so coins never bait players into unavoidable rays */
 export const ARROW_FLOWER_CLEARANCE = 34;
 
@@ -70,13 +80,13 @@ export function createDirectorState(): IslandDirectorState {
   return {
     islandsSpawned: 0,
     lastMidCount: 0,
-    lastBeatId: '',
+    lastGroupId: '',
+    recentGroups: [],
     lastFlowerLayoutId: '',
     lastGapKind: 'bridge',
     sameGapStreak: 0,
     longVoidCooldown: 2,
-    patternChainRemaining: 0,
-    activeGrammarSeries: 'none',
+    auraCooldown: 1,
   };
 }
 
@@ -96,41 +106,38 @@ export function getRestInterval(elapsedSeconds: number, rng: () => number): numb
   return base + Math.round(rng() * 40);
 }
 
-type MidBeatId =
-  | 'safe_opening'
-  | 'archway_cruise'
-  | 'tower_vault'
-  | 'brazier_rhythm'
-  | 'arch_and_brazier'
-  | 'tower_and_arch'
-  | 'double_brazier_low'
-  | 'calm_lotus'
-  | 'sky_sprint';
-
-/** Weighted pick helper without repeating immediate previous id */
-function pickWeighted<T extends string>(
-  items: ReadonlyArray<{ id: T; weight: number }>,
-  lastId: string,
+/** Pick a weighted chunk group while strictly avoiding immediate repeat & recent history */
+function pickGroup(
+  candidates: ReadonlyArray<{ id: ChunkGroupId; weight: number }>,
+  lastGroupId: ChunkGroupId | '',
+  recentGroups: ChunkGroupId[],
   rng: () => number,
-): T {
-  const pool = items.filter((item) => item.id !== lastId);
-  const effective = pool.length > 0 ? pool : items;
-  const total = effective.reduce((acc, item) => acc + item.weight, 0);
-  let roll = rng() * total;
-  for (let i = 0; i < effective.length; i++) {
-    roll -= effective[i].weight;
-    if (roll <= 0) return effective[i].id;
+): ChunkGroupId {
+  // First try excluding the last 2 recent groups for maximum run freshness
+  let pool = candidates.filter((c) => !recentGroups.slice(-2).includes(c.id));
+  if (pool.length === 0) {
+    pool = candidates.filter((c) => c.id !== lastGroupId);
   }
-  return effective[effective.length - 1].id;
+  if (pool.length === 0) {
+    pool = [...candidates];
+  }
+  const total = pool.reduce((acc, item) => acc + item.weight, 0);
+  let roll = rng() * total;
+  for (let i = 0; i < pool.length; i++) {
+    roll -= pool[i].weight;
+    if (roll <= 0) return pool[i].id;
+  }
+  return pool[pool.length - 1].id;
 }
 
 /**
- * Generates diverse, weighted, non-repetitive island grammar sequences:
- *   - Island 0 (Safe Grace Opening): ground_start_gate -> ground_mid_ruins -> ground_end_right_gap
- *     with ZERO hazards, ZERO braziers, ZERO towers, ZERO beams, welcoming flower trail!
- *   - Subsequent islands: weighted duplications/runs of ground_mid_ruins (1–3 segments),
- *     recombined obstacle phrases, varied bridge & open gap series including occasional
- *     long voids (void_long = 410px unbridged, bridge_long = 396px double-span bridge).
+ * Generates diverse, non-repeating authored chunk groups:
+ *   - Island 0 (GATE_WARMUP): ~5.14s safe opening corridor at 405px/s
+ *     (ground_start_gate -> ground_mid_ruins -> ground_end_right_gap -> safe timber bridge)
+ *     ZERO hazards, ZERO braziers, ZERO beams, gentle flower lead-in!
+ *   - Subsequent islands: anti-repeating weighted grammar across:
+ *     RUIN_CHAIN_DUP, BRIDGE_CROSSING, LONG_VOID_GLIDE, HOUSE_ROOF_ROUTE,
+ *     TOWER_DETOUR, ARCH_GAUNTLET, BRAZIER_RHYTHM, AURA_RUSH, RECOMBINED_MIX.
  */
 export function buildNextIslandPlan(
   state: IslandDirectorState,
@@ -144,49 +151,74 @@ export function buildNextIslandPlan(
   const tierInfo = getDifficultyTier(approxDistMeters);
   const tier = tierInfo.tier;
 
-  // Choose grammar series runs occasionally after the opening so runs feel authored & varied
-  if (!isFirst && state.patternChainRemaining <= 0) {
-    const seriesRoll = rng();
-    if (tier >= 2 && seriesRoll < 0.24) {
-      state.activeGrammarSeries = 'bridge_run';
-      state.patternChainRemaining = 2;
-    } else if (tier >= 2 && seriesRoll < 0.44) {
-      state.activeGrammarSeries = 'open_sprint';
-      state.patternChainRemaining = 2;
-    } else if (tier >= 3 && seriesRoll < 0.62) {
-      state.activeGrammarSeries = 'ruin_gauntlet';
-      state.patternChainRemaining = 2;
-    } else {
-      state.activeGrammarSeries = 'none';
-      state.patternChainRemaining = 0;
-    }
-  } else if (state.patternChainRemaining > 0) {
-    state.patternChainRemaining--;
+  // Choose macro chunk group with anti-repeat history
+  let groupId: ChunkGroupId;
+  if (isFirst) {
+    groupId = 'GATE_WARMUP';
+  } else if (tier === 1) {
+    groupId = pickGroup(
+      [
+        { id: 'HOUSE_ROOF_ROUTE', weight: 22 },
+        { id: 'ARCH_GAUNTLET', weight: 18 },
+        { id: 'BRAZIER_RHYTHM', weight: 16 },
+        { id: 'RUIN_CHAIN_DUP', weight: 14 },
+        { id: 'BRIDGE_CROSSING', weight: 14 },
+        { id: 'AURA_RUSH', weight: state.auraCooldown <= 0 ? 18 : 4 },
+      ],
+      state.lastGroupId,
+      state.recentGroups,
+      rng,
+    );
+  } else if (tier === 2) {
+    groupId = pickGroup(
+      [
+        { id: 'HOUSE_ROOF_ROUTE', weight: 18 },
+        { id: 'TOWER_DETOUR', weight: 18 },
+        { id: 'ARCH_GAUNTLET', weight: 14 },
+        { id: 'BRAZIER_RHYTHM', weight: 14 },
+        { id: 'BRIDGE_CROSSING', weight: 10 },
+        { id: 'LONG_VOID_GLIDE', weight: state.longVoidCooldown <= 0 ? 14 : 4 },
+        { id: 'AURA_RUSH', weight: state.auraCooldown <= 0 ? 18 : 4 },
+        { id: 'RECOMBINED_MIX', weight: 14 },
+      ],
+      state.lastGroupId,
+      state.recentGroups,
+      rng,
+    );
+  } else {
+    groupId = pickGroup(
+      [
+        { id: 'RECOMBINED_MIX', weight: 20 },
+        { id: 'HOUSE_ROOF_ROUTE', weight: 16 },
+        { id: 'TOWER_DETOUR', weight: 16 },
+        { id: 'ARCH_GAUNTLET', weight: 14 },
+        { id: 'BRAZIER_RHYTHM', weight: 12 },
+        { id: 'LONG_VOID_GLIDE', weight: state.longVoidCooldown <= 0 ? 16 : 4 },
+        { id: 'AURA_RUSH', weight: state.auraCooldown <= 0 ? 20 : 4 },
+        { id: 'BRIDGE_CROSSING', weight: 10 },
+        { id: 'RUIN_CHAIN_DUP', weight: 8 },
+      ],
+      state.lastGroupId,
+      state.recentGroups,
+      rng,
+    );
   }
 
   const startTile: GroundTileKind = isFirst ? 'ground_start_gate' : 'ground_start_left_gap';
   const startW = isFirst ? GROUND_ART.FULL_W : GROUND_ART.HALF_W;
 
-  // Weighted mid-ruins duplication count (1, 2, or occasional 3 on long gauntlet runs)
+  // Determine duplicated mid-ruins length strictly to fit the chosen macro group comfortably
   let midCount = 1;
-  if (isFirst) {
-    midCount = 1;
-  } else if (state.activeGrammarSeries === 'open_sprint') {
-    midCount = rng() < 0.72 ? 1 : 2;
-  } else if (state.activeGrammarSeries === 'ruin_gauntlet') {
-    midCount = rng() < 0.65 ? 2 : 3;
+  if (groupId === 'GATE_WARMUP') {
+    midCount = 1; // 833 + 833 + 417 = 2083px ≈ 5.14s clean opening corridor!
+  } else if (groupId === 'RUIN_CHAIN_DUP') {
+    midCount = rng() < 0.55 ? 2 : 3;
+  } else if (groupId === 'HOUSE_ROOF_ROUTE' || groupId === 'RECOMBINED_MIX' || groupId === 'AURA_RUSH') {
+    midCount = rng() < 0.45 ? 2 : 3;
+  } else if (groupId === 'LONG_VOID_GLIDE') {
+    midCount = rng() < 0.7 ? 1 : 2;
   } else {
-    const r = rng();
-    if (tier === 1) {
-      midCount = r < 0.72 ? 1 : 2;
-    } else if (tier === 2) {
-      midCount = r < 0.5 ? 1 : r < 0.9 ? 2 : 3;
-    } else {
-      midCount = r < 0.36 ? 1 : r < 0.78 ? 2 : 3;
-    }
-    if (midCount === state.lastMidCount && rng() < 0.6) {
-      midCount = midCount === 1 ? 2 : 1;
-    }
+    midCount = tier === 1 ? (rng() < 0.7 ? 1 : 2) : rng() < 0.48 ? 1 : 2;
   }
 
   const groundTiles: IslandGroundPlan[] = [];
@@ -220,27 +252,28 @@ export function buildNextIslandPlan(
 
   const islandSolidLen = cursor;
 
-  // Gap selection with weighted recombination (prevents robotic exact alternation forever, caps streak at 2)
+  // Choose gap type after this island respecting macro group identity and capping monotonous streaks
   let gapKindAfter: 'open' | 'bridge';
-  if (isFirst) {
-    // Gentle safe opening exit: timber bridge so player glides safely off the grace island!
+  if (groupId === 'GATE_WARMUP' || groupId === 'BRIDGE_CROSSING') {
     gapKindAfter = 'bridge';
-  } else if (state.activeGrammarSeries === 'bridge_run') {
-    gapKindAfter = 'bridge';
-  } else if (state.activeGrammarSeries === 'open_sprint') {
+  } else if (groupId === 'LONG_VOID_GLIDE') {
     gapKindAfter = 'open';
   } else if (state.sameGapStreak >= 2) {
     gapKindAfter = state.lastGapKind === 'open' ? 'bridge' : 'open';
   } else {
-    const flipChance = 0.68;
-    gapKindAfter = rng() < flipChance ? (state.lastGapKind === 'open' ? 'bridge' : 'open') : state.lastGapKind;
+    gapKindAfter =
+      rng() < 0.65 ? (state.lastGapKind === 'open' ? 'bridge' : 'open') : state.lastGapKind;
   }
 
-  // Decide gap width — introduce occasional dramatic long voids (reachable!) at Tiers 2–4
   let isLongVoid = false;
   let gapWidthAfter: number;
   if (gapKindAfter === 'bridge') {
-    if (!isFirst && tier >= 2 && state.longVoidCooldown <= 0 && rng() < tierInfo.longVoidChance * 0.9) {
+    if (
+      !isFirst &&
+      (groupId === 'BRIDGE_CROSSING' || tier >= 2) &&
+      state.longVoidCooldown <= 0 &&
+      rng() < (groupId === 'BRIDGE_CROSSING' ? 0.65 : tierInfo.longVoidChance * 0.85)
+    ) {
       gapWidthAfter = GROUND_ART.BRIDGE_LONG_W;
       isLongVoid = true;
       state.longVoidCooldown = 2;
@@ -248,16 +281,21 @@ export function buildNextIslandPlan(
       gapWidthAfter = GROUND_ART.BRIDGE_DEFAULT_W;
     }
   } else {
-    if (tier >= 2 && state.longVoidCooldown <= 0 && rng() < tierInfo.longVoidChance) {
+    if (
+      groupId === 'LONG_VOID_GLIDE' ||
+      (tier >= 2 && state.longVoidCooldown <= 0 && rng() < tierInfo.longVoidChance)
+    ) {
       gapWidthAfter = GAP_LENGTHS.void_long;
       isLongVoid = true;
       state.longVoidCooldown = 3;
     } else if (tier === 1) {
       gapWidthAfter = rng() < 0.68 ? GAP_LENGTHS.short : GAP_LENGTHS.medium;
     } else if (tier === 2) {
-      gapWidthAfter = rng() < 0.4 ? GAP_LENGTHS.short : rng() < 0.8 ? GAP_LENGTHS.medium : GAP_LENGTHS.long;
+      gapWidthAfter =
+        rng() < 0.4 ? GAP_LENGTHS.short : rng() < 0.8 ? GAP_LENGTHS.medium : GAP_LENGTHS.long;
     } else {
-      gapWidthAfter = rng() < 0.25 ? GAP_LENGTHS.short : rng() < 0.62 ? GAP_LENGTHS.medium : GAP_LENGTHS.long;
+      gapWidthAfter =
+        rng() < 0.25 ? GAP_LENGTHS.short : rng() < 0.62 ? GAP_LENGTHS.medium : GAP_LENGTHS.long;
     }
   }
 
@@ -274,207 +312,310 @@ export function buildNextIslandPlan(
     });
   }
 
-  // Pick a distinct weighted mid-island beat (opening island is strictly safe grace!)
-  let beat: MidBeatId;
-  if (isFirst) {
-    beat = 'safe_opening';
-  } else if (tier === 1) {
-    beat = pickWeighted<MidBeatId>(
-      [
-        { id: 'archway_cruise', weight: 30 },
-        { id: 'brazier_rhythm', weight: 25 },
-        { id: 'calm_lotus', weight: 25 },
-        { id: 'double_brazier_low', weight: 20 },
-      ],
-      state.lastBeatId,
-      rng,
-    );
-  } else if (tier === 2) {
-    beat = pickWeighted<MidBeatId>(
-      [
-        { id: 'archway_cruise', weight: 20 },
-        { id: 'tower_vault', weight: 20 },
-        { id: 'brazier_rhythm', weight: 18 },
-        { id: 'arch_and_brazier', weight: 18 },
-        { id: 'double_brazier_low', weight: 12 },
-        { id: 'calm_lotus', weight: 12 },
-      ],
-      state.lastBeatId,
-      rng,
-    );
-  } else {
-    beat = pickWeighted<MidBeatId>(
-      [
-        { id: 'tower_vault', weight: 22 },
-        { id: 'arch_and_brazier', weight: 20 },
-        { id: 'tower_and_arch', weight: 22 },
-        { id: 'brazier_rhythm', weight: 16 },
-        { id: 'sky_sprint', weight: 12 },
-        { id: 'archway_cruise', weight: 8 },
-      ],
-      state.lastBeatId,
-      rng,
-    );
-  }
-
   const obstacles: IslandObstaclePlan[] = [];
   const flowers: IslandFlowerPlan[] = [];
+  const auraPortals: IslandAuraPortalPlan[] = [];
   const arrows: IslandArrowPlan[] = [];
   let flowerLayoutId: FlowerLayoutId = 'calm_stream';
 
-  const safeStartX = isFirst ? 560 : 280;
+  // Enforce safe landing apron so no tower/house/brazier EVER blocks a bridge landing!
+  const safeStartX = isFirst ? 560 : MIN_LANDING_APRON;
   const safeEndX = islandSolidLen - 220;
 
   const lowW = MAP_CROPS.low_brazier.renderedW;
   const pedW = MAP_CROPS.pedestal_brazier.renderedW;
   const archW = MAP_CROPS.archway.renderedW;
   const towerW = MAP_CROPS.tower.renderedW;
-  const roofWalkY = MAP_CROPS.archway.rooftopWalkOffsetY;
+  const houseW = MAP_CROPS.house.renderedW;
+  const archRoofY = MAP_CROPS.archway.rooftopWalkOffsetY;
+  const houseRoofY = MAP_CROPS.house.rooftopWalkOffsetY;
+  const towerRoofY = MAP_CROPS.tower.rooftopWalkOffsetY;
 
-  if (beat === 'safe_opening') {
-    // 100% SAFE OPENING GRACE WINDOW: zero obstacles, zero braziers, zero beams!
-    // Welcoming sine ribbon of Blue Lotuses + pair of encouraging Violet Lotuses to invite rhythm.
-    for (let i = 0; i < 9; i++) {
-      const x = safeStartX + 40 + i * 118;
-      if (x > islandSolidLen - 120) break;
-      const wave = Math.sin(i * 0.72) * 38;
+  let spawnedAuraThisIsland = false;
+  let goldPlacedOnIsland = false;
+  const placeGold = (dx: number, yOffset: number): void => {
+    if (goldPlacedOnIsland) {
+      flowers.push({ type: 'violet', dx, yOffset });
+      return;
+    }
+    goldPlacedOnIsland = true;
+    flowers.push({ type: 'gold', dx, yOffset });
+  };
+
+  if (groupId === 'GATE_WARMUP') {
+    // 100% SAFE ~5-SECOND OPENING CORRIDOR: gentle rhythmic ribbon teaching flight height cues
+    for (let i = 0; i < 10; i++) {
+      const x = safeStartX + 40 + i * 124;
+      if (x > islandSolidLen - 140) break;
+      const wave = Math.sin(i * 0.72) * 34;
       flowers.push({
-        type: i === 4 || i === 8 ? 'violet' : 'blue',
+        type: i === 4 || i === 9 ? 'violet' : 'blue',
         dx: x,
         yOffset: Math.round(-68 - wave),
       });
     }
     flowerLayoutId = 'sine_wave';
-  } else if (beat === 'archway_cruise') {
-    const ax = Math.round((safeStartX + safeEndX - archW) * 0.48);
+  } else if (groupId === 'HOUSE_ROOF_ROUTE') {
+    // Iconic temple house route: solid walls, clean linear or slight crest trail across walkable roof!
+    const hx = safeStartX + Math.max(120, Math.round((safeEndX - safeStartX - houseW) * 0.36));
+    obstacles.push({ kind: 'house_solid', dx: hx, yOffset: 0 });
+
+    const useCrest = rng() < 0.52;
+    // Inviting entry lift guiding runner smoothly onto tiled roof
+    flowers.push({ type: 'blue', dx: hx - 128, yOffset: houseRoofY + 26 });
+    flowers.push({ type: 'blue', dx: hx - 60, yOffset: houseRoofY - 18 });
+    // Rooftop line (linear or gentle crest)
+    for (let i = 0; i < 6; i++) {
+      const progress = i / 5;
+      const crestLift = useCrest ? Math.round(Math.sin(progress * Math.PI) * 28) : 0;
+      flowers.push({
+        type: i === 2 || i === 4 ? 'violet' : 'blue',
+        dx: hx + 58 + i * 88,
+        yOffset: houseRoofY - 46 - crestLift,
+      });
+    }
+
+    // Optional trailing low brazier spaced safely past house exit
+    const bx = hx + houseW + MIN_STRUCTURE_CLEARANCE;
+    if (bx + lowW < safeEndX) {
+      obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
+      flowers.push({ type: 'blue', dx: hx + houseW + 105, yOffset: -94 });
+      placeGold(bx + lowW * 0.5, -172);
+    } else {
+      // Smooth exit descent beat
+      flowers.push({ type: 'blue', dx: hx + houseW + 84, yOffset: houseRoofY + 18 });
+    }
+    flowerLayoutId = useCrest ? 'sine_wave' : 'high_low_alt';
+  } else if (groupId === 'TOWER_DETOUR') {
+    // Solid tower sides, safe walkable summit deck with gentle crest landing line & exit drop!
+    const tx = Math.round((safeStartX + safeEndX - towerW) * 0.48);
+    obstacles.push({ kind: 'watchtower_solid', dx: tx, yOffset: 0 });
+
+    // Clean ascending flight curve guiding onto summit
+    flowers.push({ type: 'blue', dx: tx - 185, yOffset: -158 });
+    flowers.push({ type: 'blue', dx: tx - 102, yOffset: -268 });
+    flowers.push({ type: 'blue', dx: tx - 22, yOffset: towerRoofY - 26 });
+    // Summit deck horizontal landing line
+    flowers.push({ type: 'violet', dx: tx + Math.round(towerW * 0.25), yOffset: towerRoofY - 44 });
+    flowers.push({ type: 'violet', dx: tx + Math.round(towerW * 0.75), yOffset: towerRoofY - 44 });
+    // Contextual gold apex floating safely off summit leap
+    placeGold(tx + towerW + 46, towerRoofY - 62);
+    // Smooth descending arc
+    flowers.push({ type: 'blue', dx: tx + towerW + 124, yOffset: -262 });
+    flowers.push({ type: 'blue', dx: tx + towerW + 196, yOffset: -152 });
+    flowerLayoutId = 'tower_vault';
+  } else if (groupId === 'ARCH_GAUNTLET') {
+    const ax = Math.round((safeStartX + safeEndX - archW) * 0.46);
     obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
+
+    // NEVER place a brazier inside the narrow archway throat — only well before or after!
     const bx = ax - MIN_STRUCTURE_CLEARANCE - lowW;
     if (bx >= safeStartX) {
       obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
+      flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -158 });
     }
-    // Dual risk/reward path: smooth lower blue corridor + golden reward perched atop the walkable roof!
+    const bxAfter = ax + archW + MIN_STRUCTURE_CLEARANCE;
+    if (bxAfter + pedW < safeEndX) {
+      obstacles.push({ kind: 'brazier_pedestal', dx: bxAfter, yOffset: 0 });
+      flowers.push({ type: 'blue', dx: bxAfter + pedW * 0.5, yOffset: -236 });
+    }
+
+    // Lower path: ground-skimming trail cleanly inside passable archway opening
     for (let i = 0; i < 4; i++) {
-      flowers.push({ type: 'blue', dx: ax + 46 + i * 74, yOffset: -52 });
+      flowers.push({ type: 'blue', dx: ax + 48 + i * 76, yOffset: -46 });
     }
-    flowers.push({ type: 'violet', dx: ax + archW * 0.34, yOffset: roofWalkY - 46 });
-    flowers.push({ type: 'gold', dx: ax + archW * 0.62, yOffset: roofWalkY - 52 });
+    // Upper path: optional graceful high arc curving over the tiled roof
+    flowers.push({ type: 'blue', dx: ax + Math.round(archW * 0.16), yOffset: archRoofY - 26 });
+    flowers.push({ type: 'violet', dx: ax + Math.round(archW * 0.40), yOffset: archRoofY - 64 });
+    flowers.push({ type: 'violet', dx: ax + Math.round(archW * 0.64), yOffset: archRoofY - 64 });
+    flowers.push({ type: 'blue', dx: ax + Math.round(archW * 0.86), yOffset: archRoofY - 26 });
+    // Contextual Gold Lotus right at the post-archway exit reward zone!
+    placeGold(ax + archW + 96, -124);
     flowerLayoutId = 'arch_dual';
-  } else if (beat === 'tower_vault') {
-    const tx = Math.round((safeStartX + safeEndX - towerW) * 0.5);
-    obstacles.push({ kind: 'watchtower_solid', dx: tx, yOffset: 0 });
-    // Soaring vault curve guiding player gracefully over the solid watchtower roof
-    flowers.push({ type: 'blue', dx: tx - 160, yOffset: -155 });
-    flowers.push({ type: 'blue', dx: tx - 82, yOffset: -275 });
-    flowers.push({ type: 'violet', dx: tx + towerW * 0.5, yOffset: -402 });
-    flowers.push({ type: 'blue', dx: tx + towerW + 84, yOffset: -275 });
-    flowers.push({ type: 'blue', dx: tx + towerW + 162, yOffset: -155 });
-    if (tier >= 3 && rng() < 0.45) {
-      flowers.push({ type: 'gold', dx: tx + towerW + 240, yOffset: -240 });
-    }
-    flowerLayoutId = 'tower_vault';
-  } else if (beat === 'brazier_rhythm') {
+  } else if (groupId === 'BRAZIER_RHYTHM') {
+    // Staggered high/low rhythm beats encouraging intentional flight or tight low runs!
     const bx1 = safeStartX + 40;
     const bx2 = bx1 + MIN_STRUCTURE_CLEARANCE + lowW;
     obstacles.push({ kind: 'brazier_low', dx: bx1, yOffset: 0 });
+    flowers.push({ type: 'violet', dx: bx1 + lowW * 0.5, yOffset: -154 });
+    flowers.push({ type: 'blue', dx: bx1 + lowW + 108, yOffset: -58 });
+
     if (bx2 + pedW < safeEndX) {
       obstacles.push({ kind: 'brazier_pedestal', dx: bx2, yOffset: 0 });
-      flowers.push({ type: 'violet', dx: bx2 + pedW * 0.5, yOffset: -232 });
+      flowers.push({ type: 'violet', dx: bx2 + pedW * 0.5, yOffset: -236 });
+      flowers.push({ type: 'blue', dx: bx2 + pedW + 112, yOffset: -64 });
     }
     const bx3 = bx2 + MIN_STRUCTURE_CLEARANCE + pedW + 40;
     if (bx3 + lowW < safeEndX) {
       obstacles.push({ kind: 'brazier_low', dx: bx3, yOffset: 0 });
-      flowers.push({ type: 'violet', dx: bx3 + lowW * 0.5, yOffset: -154 });
+      flowers.push({ type: 'violet', dx: bx3 + lowW * 0.5, yOffset: -162 });
+      // Rhythm capstone high beat after alternating wave
+      flowers.push({ type: 'blue', dx: bx3 + lowW + 110, yOffset: -206 });
     }
-    flowers.push({ type: 'blue', dx: bx1 + lowW * 0.5, yOffset: -148 });
-    flowers.push({ type: 'blue', dx: bx1 + lowW + 120, yOffset: -86 });
     flowerLayoutId = 'high_low_alt';
-  } else if (beat === 'double_brazier_low') {
-    const bx1 = safeStartX + 80;
-    const bx2 = bx1 + MIN_STRUCTURE_CLEARANCE + lowW + 40;
-    obstacles.push({ kind: 'brazier_low', dx: bx1, yOffset: 0 });
-    if (bx2 + lowW < safeEndX) {
-      obstacles.push({ kind: 'brazier_low', dx: bx2, yOffset: 0 });
-      for (let i = 0; i < 4; i++) {
-        flowers.push({
-          type: i === 2 ? 'violet' : 'blue',
-          dx: bx1 + lowW * 0.5 + i * 95,
-          yOffset: i % 2 === 0 ? -156 : -78,
-        });
-      }
-    }
-    flowerLayoutId = 'sine_wave';
-  } else if (beat === 'arch_and_brazier') {
-    const ax = safeStartX + 40;
-    obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
-    const bx = ax + archW + MIN_STRUCTURE_CLEARANCE;
-    if (bx + pedW < safeEndX) {
-      obstacles.push({ kind: 'brazier_pedestal', dx: bx, yOffset: 0 });
-      flowers.push({ type: 'gold', dx: bx + pedW * 0.5, yOffset: -262 });
-    }
-    for (let i = 0; i < 3; i++) {
-      flowers.push({ type: 'blue', dx: ax + 68 + i * 90, yOffset: -52 });
-    }
-    flowers.push({ type: 'violet', dx: ax + archW * 0.5, yOffset: roofWalkY - 46 });
-    flowerLayoutId = 'risk_reward_run';
-  } else if (beat === 'tower_and_arch') {
-    const ax = safeStartX + 20;
-    const tx = ax + archW + MIN_STRUCTURE_CLEARANCE + 20;
-    if (tx + towerW < safeEndX) {
-      obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
-      obstacles.push({ kind: 'watchtower_solid', dx: tx, yOffset: 0 });
-      flowers.push({ type: 'blue', dx: ax + archW * 0.5, yOffset: -52 });
-      flowers.push({ type: 'violet', dx: ax + archW * 0.5, yOffset: roofWalkY - 48 });
-      flowers.push({ type: 'violet', dx: ax + archW + 120, yOffset: -210 });
-      flowers.push({ type: 'gold', dx: tx + towerW * 0.5, yOffset: -406 });
-      flowerLayoutId = 'risk_reward_run';
-    } else {
-      obstacles.push({ kind: 'watchtower_solid', dx: Math.round((safeStartX + safeEndX - towerW) * 0.5), yOffset: 0 });
-      flowers.push({ type: 'violet', dx: (safeStartX + safeEndX) * 0.5, yOffset: -396 });
-      flowerLayoutId = 'tower_vault';
-    }
-  } else if (beat === 'sky_sprint') {
-    // High-altitude fast-tempo ribbon with pedestal braziers below & gold lotus payoff
-    const bx1 = safeStartX + 60;
-    const bx2 = bx1 + MIN_STRUCTURE_CLEARANCE + pedW + 30;
-    obstacles.push({ kind: 'brazier_pedestal', dx: bx1, yOffset: 0 });
-    if (bx2 + lowW < safeEndX) {
-      obstacles.push({ kind: 'brazier_low', dx: bx2, yOffset: 0 });
-    }
-    for (let i = 0; i < 6; i++) {
-      const dx = safeStartX + 40 + i * 105;
-      if (dx > safeEndX) break;
+  } else if (groupId === 'AURA_RUSH') {
+    // Shield-assisted run: Diamond Aura Portal clearly ahead of a dense flame-skimming brazier line!
+    const portalX = safeStartX + 90;
+    auraPortals.push({ dx: portalX, yOffset: -136 });
+    spawnedAuraThisIsland = true;
+
+    let ox = portalX + 260;
+    const seq: ObstacleKind[] = ['brazier_low', 'brazier_pedestal', 'brazier_low', 'brazier_pedestal'];
+    let lastPlacedX = ox;
+    for (let i = 0; i < seq.length; i++) {
+      const k = seq[i];
+      const ow = k === 'brazier_pedestal' ? pedW : lowW;
+      if (ox + ow > safeEndX) break;
+      obstacles.push({ kind: k, dx: ox, yOffset: 0 });
+      // Rewarding beats right along upper FLAME skim lane (safe ONLY when shielded!)
+      const flameSkimY = k === 'brazier_pedestal' ? -136 : -64;
       flowers.push({
-        type: i === 5 ? 'gold' : i % 2 === 1 ? 'violet' : 'blue',
-        dx,
-        yOffset: -245 - Math.round(Math.sin(i * 0.85) * 48),
+        type: i % 2 === 1 ? 'violet' : 'blue',
+        dx: ox + ow * 0.5,
+        yOffset: flameSkimY,
       });
-    }
-    flowerLayoutId = 'high_low_alt';
-  } else {
-    // calm_lotus recovery island with one low brazier far from gap lip
-    const bx = Math.max(safeStartX + 260, safeEndX - 60);
-    obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
-    for (let i = 0; i < 5; i++) {
+      // Safe alternating sky beat above each brazier for unshielded runners too
       flowers.push({
         type: 'blue',
-        dx: safeStartX + i * 76,
-        yOffset: -54 - (i % 2) * 32,
+        dx: ox + ow * 0.5,
+        yOffset: k === 'brazier_pedestal' ? -238 : -168,
+      });
+      lastPlacedX = ox + ow;
+      ox += ow + MIN_STRUCTURE_CLEARANCE;
+    }
+    // Contextual gold reward capping the shield-assisted gauntlet
+    placeGold(Math.min(safeEndX - 24, lastPlacedX + 104), -138);
+    flowerLayoutId = 'risk_reward_run';
+  } else if (groupId === 'RECOMBINED_MIX') {
+    // Authored recombination pairing house roof + archway OR archway + tower with clean reward flow!
+    const useHouseFirst = rng() < 0.6;
+    if (useHouseFirst) {
+      const hx = safeStartX + 60;
+      obstacles.push({ kind: 'house_solid', dx: hx, yOffset: 0 });
+      // Slight crest line guiding across house roof
+      for (let i = 0; i < 4; i++) {
+        const crest = Math.round(Math.sin((i / 3) * Math.PI) * 20);
+        flowers.push({
+          type: i === 1 || i === 2 ? 'violet' : 'blue',
+          dx: hx + 86 + i * 126,
+          yOffset: houseRoofY - 46 - crest,
+        });
+      }
+
+      const ax = hx + houseW + MIN_STRUCTURE_CLEARANCE;
+      if (ax + archW < safeEndX) {
+        obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
+        // Low opening trail + high roof crest
+        flowers.push({ type: 'blue', dx: ax + 78, yOffset: -46 });
+        flowers.push({ type: 'blue', dx: ax + archW - 78, yOffset: -46 });
+        flowers.push({ type: 'violet', dx: ax + archW * 0.5, yOffset: archRoofY - 56 });
+        // Contextual post-archway gold reward
+        placeGold(ax + archW + 96, -118);
+      }
+    } else {
+      const ax = safeStartX + 20;
+      const tx = ax + archW + MIN_STRUCTURE_CLEARANCE + 20;
+      obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
+      flowers.push({ type: 'blue', dx: ax + 72, yOffset: -46 });
+      flowers.push({ type: 'blue', dx: ax + archW - 72, yOffset: -46 });
+      flowers.push({ type: 'violet', dx: ax + archW * 0.5, yOffset: archRoofY - 54 });
+      if (tx + towerW < safeEndX) {
+        obstacles.push({ kind: 'watchtower_solid', dx: tx, yOffset: 0 });
+        flowers.push({ type: 'blue', dx: ax + archW + 128, yOffset: -242 });
+        flowers.push({ type: 'violet', dx: tx + towerW * 0.5, yOffset: towerRoofY - 46 });
+        placeGold(tx + towerW + 84, towerRoofY - 38);
+      }
+    }
+    flowerLayoutId = 'risk_reward_run';
+  } else if (groupId === 'BRIDGE_CROSSING' || groupId === 'RUIN_CHAIN_DUP') {
+    const bx = safeStartX + 120;
+    obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
+    const useStagger = rng() < 0.5;
+    if (useStagger) {
+      // Staggered high/low wave encouraging playful rhythmic taps
+      flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -158 });
+      for (let i = 0; i < 6; i++) {
+        const fx = bx + lowW + 108 + i * 114;
+        if (fx > safeEndX) break;
+        const isHigh = i % 2 === 1;
+        flowers.push({
+          type: isHigh ? 'violet' : 'blue',
+          dx: fx,
+          yOffset: isHigh ? -194 : -64,
+        });
+      }
+      flowerLayoutId = 'high_low_alt';
+    } else {
+      // Sweeping sinusoidal glide ribbon
+      for (let i = 0; i < 7; i++) {
+        const fx = safeStartX + i * 116;
+        if (fx > safeEndX) break;
+        if (Math.abs(fx - (bx + lowW * 0.5)) < 80) {
+          flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -162 });
+          continue;
+        }
+        flowers.push({
+          type: i === 5 ? 'violet' : 'blue',
+          dx: fx,
+          yOffset: -72 - Math.round(Math.sin(i * 0.85) * 44),
+        });
+      }
+      flowerLayoutId = 'sine_wave';
+    }
+  } else {
+    // LONG_VOID_GLIDE lead-in: clean launch runway escalating toward the edge lip!
+    const bx = safeStartX + 60;
+    if (bx + lowW + 260 < safeEndX) {
+      obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
+      flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -160 });
+    }
+    for (let i = 0; i < 4; i++) {
+      flowers.push({
+        type: i === 3 ? 'violet' : 'blue',
+        dx: safeStartX + 200 + i * 112,
+        yOffset: -64 - i * 24,
       });
     }
-    flowers.push({ type: 'violet', dx: safeStartX + 200, yOffset: -148 });
     flowerLayoutId = 'calm_stream';
   }
 
-  // Gap & bridge flower choreography (deliberate Gold Lotuses on dramatic long voids!)
+  // Occasional bonus Diamond Aura Portal inside clear flight lanes when cooldown allows
+  if (
+    !isFirst &&
+    !spawnedAuraThisIsland &&
+    state.auraCooldown <= 0 &&
+    tier >= 2 &&
+    rng() < 0.28
+  ) {
+    auraPortals.push({ dx: safeStartX + 60, yOffset: -195 });
+    spawnedAuraThisIsland = true;
+  }
+
+  if (spawnedAuraThisIsland) {
+    state.auraCooldown = 3;
+  } else if (state.auraCooldown > 0) {
+    state.auraCooldown--;
+  }
+
+  // Gap & bridge flower choreography: leading entry arcs, mid-span pacing beats, void apex curves!
   if (gapKindAfter === 'bridge') {
-    const count = isLongVoid ? 5 : 3;
-    const step = (gapWidthAfter - 76) / Math.max(1, count - 1);
+    const count = isLongVoid ? 7 : 5;
+    const step = (gapWidthAfter - 68) / Math.max(1, count - 1);
+    // Leading entry arc dipping gracefully onto wooden bridge deck
+    flowers.push({ type: 'blue', dx: islandSolidLen - 78, yOffset: -96 });
     for (let i = 0; i < count; i++) {
-      flowers.push({
-        type: isLongVoid && i === 2 ? 'gold' : i === Math.floor(count / 2) ? 'violet' : 'blue',
-        dx: islandSolidLen + 38 + Math.round(i * step),
-        yOffset: isLongVoid && i === 2 ? -136 : -58,
-      });
+      const ratio = i / Math.max(1, count - 1);
+      const midLift = Math.round(Math.sin(ratio * Math.PI) * (isLongVoid ? 92 : 34));
+      const isCenter = i === Math.floor(count / 2);
+      if (isLongVoid && isCenter) {
+        placeGold(islandSolidLen + 34 + Math.round(i * step), -62 - midLift);
+      } else {
+        flowers.push({
+          type: isCenter ? 'violet' : 'blue',
+          dx: islandSolidLen + 34 + Math.round(i * step),
+          yOffset: -54 - midLift,
+        });
+      }
     }
     if (isLongVoid) {
       flowerLayoutId = 'long_void_gold';
@@ -482,28 +623,41 @@ export function buildNextIslandPlan(
       flowerLayoutId = 'bridge_lead';
     }
   } else if (isLongVoid) {
-    // Signature dramatic long void arc crowned with a gleaming Gold Lotus (10,000 Dings!)
-    flowers.push({ type: 'blue', dx: islandSolidLen + 55, yOffset: -125 });
-    flowers.push({ type: 'violet', dx: islandSolidLen + gapWidthAfter * 0.28, yOffset: -205 });
-    flowers.push({ type: 'gold', dx: islandSolidLen + gapWidthAfter * 0.5, yOffset: -252 });
-    flowers.push({ type: 'violet', dx: islandSolidLen + gapWidthAfter * 0.72, yOffset: -205 });
-    flowers.push({ type: 'blue', dx: islandSolidLen + gapWidthAfter - 55, yOffset: -125 });
+    // High-skill soaring apex parabola over long void with guaranteed contextual gold apex!
+    flowers.push({ type: 'blue', dx: islandSolidLen - 40, yOffset: -102 });
+    flowers.push({ type: 'blue', dx: islandSolidLen + 52, yOffset: -158 });
+    flowers.push({ type: 'violet', dx: islandSolidLen + Math.round(gapWidthAfter * 0.28), yOffset: -222 });
+    placeGold(islandSolidLen + Math.round(gapWidthAfter * 0.5), -262);
+    flowers.push({ type: 'violet', dx: islandSolidLen + Math.round(gapWidthAfter * 0.72), yOffset: -222 });
+    flowers.push({ type: 'blue', dx: islandSolidLen + gapWidthAfter - 52, yOffset: -158 });
+    flowers.push({ type: 'blue', dx: islandSolidLen + gapWidthAfter + 40, yOffset: -102 });
     flowerLayoutId = 'long_void_gold';
   } else {
+    // Clean jump arc across short/medium/long open gaps (entry -> apex -> landing!)
+    const apexLift = gapWidthAfter >= GAP_LENGTHS.long ? -196 : gapWidthAfter >= GAP_LENGTHS.medium ? -168 : -144;
+    flowers.push({ type: 'blue', dx: islandSolidLen + 26, yOffset: Math.round(apexLift * 0.72) });
     flowers.push({
       type: 'violet',
-      dx: islandSolidLen + gapWidthAfter * 0.5,
-      yOffset: -146,
+      dx: islandSolidLen + Math.round(gapWidthAfter * 0.5),
+      yOffset: apexLift,
+    });
+    flowers.push({
+      type: 'blue',
+      dx: islandSolidLen + gapWidthAfter - 26,
+      yOffset: Math.round(apexLift * 0.72),
     });
   }
 
-  // Guarantee zero flowers directly on active beam trajectories
   const safeFlowers = filterFlowersOffArrowLines(flowers, arrows);
 
-  // Advance director state
+  // Advance anti-repeat grammar history
   state.islandsSpawned++;
   state.lastMidCount = midCount;
-  state.lastBeatId = beat;
+  state.lastGroupId = groupId;
+  state.recentGroups.push(groupId);
+  if (state.recentGroups.length > 3) {
+    state.recentGroups.shift();
+  }
   state.lastFlowerLayoutId = flowerLayoutId;
   if (gapKindAfter === state.lastGapKind) {
     state.sameGapStreak++;
@@ -513,7 +667,8 @@ export function buildNextIslandPlan(
   }
 
   return {
-    id: `${beat}_${state.islandsSpawned}`,
+    id: `${groupId}_${state.islandsSpawned}`,
+    groupId,
     tier,
     isSafeGrace: isFirst,
     gapKindAfter,
@@ -522,6 +677,7 @@ export function buildNextIslandPlan(
     groundTiles,
     obstacles,
     flowers: safeFlowers,
+    auraPortals,
     arrows,
     totalSpan: islandSolidLen + gapWidthAfter,
   };

@@ -23,6 +23,7 @@ import {
 import { loadAllSprites } from './sprites';
 import { loadProgress, saveProgress } from './storage';
 import {
+  AURA_CONFIG,
   FLOWER_VALUES,
   GROUND_ART,
   PHYSICS,
@@ -30,6 +31,7 @@ import {
   WORLD,
   type ArrowRay,
   type ArrowWarning,
+  type AuraPortal,
   type DecorElement,
   type FailReason,
   type Flower,
@@ -67,6 +69,7 @@ const POOL_SIZES = {
   arrows: 20,
   warnings: 16,
   flowers: 84,
+  auraPortals: 12,
   particles: 160,
   popups: 24,
 } as const;
@@ -133,6 +136,7 @@ export class WindRunnersEngine {
   private arrows: ArrowRay[] = [];
   private warnings: ArrowWarning[] = [];
   private flowers: Flower[] = [];
+  private auraPortals: AuraPortal[] = [];
   private particles: Particle[] = [];
   private popups: ScorePopup[] = [];
   private particleCursor = 0;
@@ -191,6 +195,8 @@ export class WindRunnersEngine {
       w: 0,
       h: 0,
       hitbox: { x: 0, y: 0, w: 0, h: 0 },
+      flameHitbox: undefined,
+      flameExtinguished: false,
       solidForArrows: true,
       animPhase: 0,
       mountHeight: 0,
@@ -220,6 +226,13 @@ export class WindRunnersEngine {
       y: 0,
       radius: 25,
       bobPhase: 0,
+    }));
+    this.auraPortals = Array.from({ length: POOL_SIZES.auraPortals }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      radius: AURA_CONFIG.PICKUP_RADIUS,
+      phase: 0,
     }));
     this.particles = Array.from({ length: POOL_SIZES.particles }, () => ({
       active: false,
@@ -254,6 +267,7 @@ export class WindRunnersEngine {
     this.arrows.forEach((a) => (a.active = false));
     this.warnings.forEach((w) => (w.active = false));
     this.flowers.forEach((f) => (f.active = false));
+    this.auraPortals.forEach((p) => (p.active = false));
     this.particles.forEach((p) => (p.active = false));
     this.popups.forEach((p) => (p.active = false));
     this.pendingArrows = [];
@@ -310,6 +324,8 @@ export class WindRunnersEngine {
       slot.w = geo.w;
       slot.h = geo.h;
       slot.hitbox = geo.hitbox;
+      slot.flameHitbox = geo.flameHitbox;
+      slot.flameExtinguished = false;
       slot.solidForArrows = true;
       slot.animPhase = 0;
       slot.passedSoundPlayed = true;
@@ -322,6 +338,7 @@ export class WindRunnersEngine {
 
   public startRun(): void {
     gameAudio.stopWind();
+    gameAudio.stopGameOverVictory();
     this.clearPools();
     this.player = createInitialPlayer();
     this.player.holding = false;
@@ -343,8 +360,8 @@ export class WindRunnersEngine {
     this.crashVignette = 0;
     this.director = createDirectorState();
     this.nextChunkX = 0;
-    // Suppress magic beams cleanly during opening grace window (~5.6s after countdown ends)
-    this.beamSalvoTimer = 5.6;
+    // Suppress magic beams cleanly during opening ~5.2s grace window
+    this.beamSalvoTimer = 5.2;
 
     // Build safe grace opening island (ground_start_gate -> ground_mid_ruins -> ground_end_right_gap -> bridge)
     this.spawnNextChunk();
@@ -484,6 +501,7 @@ export class WindRunnersEngine {
   public returnToMenu(): void {
     this.player.holding = false;
     gameAudio.stopWind();
+    gameAudio.stopGameOverVictory();
     this.resetWorldForMenu();
     this.setPhase('title');
   }
@@ -547,6 +565,16 @@ export class WindRunnersEngine {
     slot.y = y;
     slot.radius = type === 'gold' ? 30 : type === 'violet' ? 25 : 23;
     slot.bobPhase = x * 0.013;
+  }
+
+  private spawnAuraPortal(x: number, y: number): void {
+    const slot = this.auraPortals.find((p) => !p.active);
+    if (!slot) return;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y;
+    slot.radius = AURA_CONFIG.PICKUP_RADIUS;
+    slot.phase = x * 0.011;
   }
 
   private spawnArrowWarning(y: number, angle: number, volleyId: number): void {
@@ -677,6 +705,8 @@ export class WindRunnersEngine {
       slot.w = geo.w;
       slot.h = geo.h;
       slot.hitbox = geo.hitbox;
+      slot.flameHitbox = geo.flameHitbox;
+      slot.flameExtinguished = false;
       slot.solidForArrows = geo.solidForArrows;
       slot.mountHeight = geo.mountHeight;
       slot.animPhase = Math.random() * Math.PI * 2;
@@ -685,6 +715,10 @@ export class WindRunnersEngine {
 
     for (const f of plan.flowers) {
       this.spawnFlower(f.type, originX + f.dx, WORLD.GROUND_Y + f.yOffset);
+    }
+
+    for (const ap of plan.auraPortals) {
+      this.spawnAuraPortal(originX + ap.dx, WORLD.GROUND_Y + ap.yOffset);
     }
 
     for (const a of plan.arrows) {
@@ -805,7 +839,14 @@ export class WindRunnersEngine {
         if (!o.active) continue;
         o.x -= menuSpeed * dt;
         o.hitbox.x -= menuSpeed * dt;
-        if (o.x + o.w < -100) o.x = Math.max(WORLD.WIDTH + 160, rightmost - 300);
+        if (o.flameHitbox) o.flameHitbox.x -= menuSpeed * dt;
+        if (o.x + o.w < -100) {
+          const nextX = Math.max(WORLD.WIDTH + 160, rightmost - 300);
+          const shift = nextX - o.x;
+          o.x = nextX;
+          o.hitbox.x += shift;
+          if (o.flameHitbox) o.flameHitbox.x += shift;
+        }
       }
       for (let i = 0; i < this.flowers.length; i++) {
         const f = this.flowers[i];
@@ -887,7 +928,7 @@ export class WindRunnersEngine {
       }
       this.updateParticlesAndPopups(dt);
       if (this.failDelayTimer <= 0) {
-        gameAudio.playGameOverSting();
+        gameAudio.playGameOverVictory();
         const summary = this.buildSummarySnapshot();
         if (summary.nextReviveCost !== null) {
           this.setPhase('revive');
@@ -998,6 +1039,7 @@ export class WindRunnersEngine {
       if (!obs.active) continue;
       obs.x -= dx;
       obs.hitbox.x -= dx;
+      if (obs.flameHitbox) obs.flameHitbox.x -= dx;
       if (obs.x + obs.w < -160) {
         obs.active = false;
         continue;
@@ -1015,9 +1057,12 @@ export class WindRunnersEngine {
         }
       }
 
-      if (this.player.invulnTimer <= 0 && obs.hitbox.w > 0 && overlapRect(playerBox, obs.hitbox)) {
+      if (this.player.invulnTimer > 0) continue;
+
+      // 4a. STRICTLY SOLID wall / body / stone brazier base — NEVER immune to Diamond Aura!
+      if (obs.hitbox.w > 0 && overlapRect(playerBox, obs.hitbox)) {
         const reason: FailReason =
-          obs.kind === 'watchtower_solid'
+          obs.kind === 'watchtower_solid' || obs.kind === 'house_solid'
             ? 'watchtower'
             : obs.kind === 'archway_passable'
               ? 'archway'
@@ -1026,6 +1071,29 @@ export class WindRunnersEngine {
                 : 'brazier';
         this.triggerFail(reason);
         return;
+      }
+
+      // 4b. Upper brazier flame hazard — ONLY fire/flame zone is shielded by the 5s Diamond Aura!
+      if (
+        obs.flameHitbox &&
+        !obs.flameExtinguished &&
+        obs.flameHitbox.w > 0 &&
+        overlapRect(playerBox, obs.flameHitbox)
+      ) {
+        if (this.player.auraTimer > 0) {
+          obs.flameExtinguished = true;
+          gameAudio.playAuraDeflect();
+          this.emitBurst(
+            obs.flameHitbox.x + obs.flameHitbox.w * 0.5,
+            obs.flameHitbox.y + obs.flameHitbox.h * 0.5,
+            16,
+            '#8ff7ff',
+            220,
+          );
+        } else {
+          this.triggerFail('brazier');
+          return;
+        }
       }
     }
 
@@ -1083,6 +1151,12 @@ export class WindRunnersEngine {
       const rayBox = getArrowRayHitbox(ray);
       if (this.player.invulnTimer <= 0 && overlapRect(playerBox, rayBox)) {
         ray.active = false;
+        if (this.player.auraTimer > 0) {
+          // Diamond Aura deflects magic beam salvos harmlessly!
+          gameAudio.playAuraDeflect();
+          this.emitBurst(ray.x + 8, ray.y, 16, '#96f6ff', 230);
+          continue;
+        }
         this.triggerFail('arrow');
         return;
       }
@@ -1147,6 +1221,29 @@ export class WindRunnersEngine {
       }
     }
 
+    // 8. Collect & explicitly recycle off-screen Diamond Aura Portals
+    for (let i = 0; i < this.auraPortals.length; i++) {
+      const p = this.auraPortals[i];
+      if (!p.active) continue;
+      p.x -= dx;
+      if (p.x < -120) {
+        p.active = false;
+        continue;
+      }
+      const ddx = p.x - pCenterX;
+      const ddy = p.y - pCenterY;
+      const hitDist = p.radius + 32;
+      if (ddx * ddx + ddy * ddy <= hitDist * hitDist) {
+        p.active = false;
+        this.player.auraTimer = AURA_CONFIG.DURATION;
+        gameAudio.playAuraPickup();
+        this.emitBurst(p.x, p.y, 24, '#8ff7ff', 240);
+        this.emitBurst(p.x, p.y, 12, '#e2b8ff', 170);
+        this.emitPopup(p.x, p.y - 26, '5s', '#a6f8ff', 1.25);
+        this.pushHud(true);
+      }
+    }
+
     if (this.activeStreak > 0 && this.elapsedSeconds - this.lastFlowerCollectTime > 4.2) {
       this.activeStreak = 0;
     }
@@ -1185,6 +1282,8 @@ export class WindRunnersEngine {
       revivesUsed: this.revivesUsed,
       tier: tierInfo.tier,
       tierLabel: tierInfo.label,
+      auraTimeLeft: this.player.auraTimer,
+      auraDuration: AURA_CONFIG.DURATION,
     });
   }
 
@@ -1227,6 +1326,7 @@ export class WindRunnersEngine {
       arrows: this.arrows,
       warnings: this.warnings,
       flowers: this.flowers,
+      auraPortals: this.auraPortals,
       particles: this.particles,
       popups: this.popups,
       shakeX,

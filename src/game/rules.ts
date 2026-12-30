@@ -85,6 +85,16 @@ export function isSupportedByGround(
   return false;
 }
 
+export function isBrazierKind(kind: ObstacleKind): boolean {
+  return (
+    kind === 'brazier_low' ||
+    kind === 'brazier_pedestal' ||
+    kind === 'brazier_ground' ||
+    kind === 'brazier_parapet' ||
+    kind === 'brazier_rooftop'
+  );
+}
+
 /** Returns the walkable rooftop Y surface if runner is positioned above a passable archway roof */
 export function getWalkableArchRoofY(
   playerX: number,
@@ -99,6 +109,45 @@ export function getWalkableArchRoofY(
     }
   }
   return null;
+}
+
+/**
+ * Returns the nearest safe one-way walkable roof deck Y surface under playerX across:
+ * - archway_passable (tiled roof ridge)
+ * - house_solid (long tiled pavilion roof)
+ * - watchtower_solid (summit roof deck)
+ * When prevY is supplied, prefers the highest surface the runner is actually at or descending onto.
+ */
+export function getWalkableRoofY(
+  playerX: number,
+  obstacles: Obstacle[],
+  prevY?: number,
+): number | null {
+  let bestY: number | null = null;
+  for (let i = 0; i < obstacles.length; i++) {
+    const obs = obstacles[i];
+    if (!obs.active) continue;
+    let roofY: number | null = null;
+    let inset = 0;
+    if (obs.kind === 'archway_passable') {
+      roofY = WORLD.GROUND_Y + MAP_CROPS.archway.rooftopWalkOffsetY;
+      inset = MAP_CROPS.archway.rooftopInsetX;
+    } else if (obs.kind === 'house_solid') {
+      roofY = WORLD.GROUND_Y + MAP_CROPS.house.rooftopWalkOffsetY;
+      inset = MAP_CROPS.house.rooftopInsetX;
+    } else if (obs.kind === 'watchtower_solid') {
+      roofY = WORLD.GROUND_Y + MAP_CROPS.tower.rooftopWalkOffsetY;
+      inset = MAP_CROPS.tower.rooftopInsetX;
+    }
+    if (roofY === null) continue;
+    if (playerX >= obs.x + inset && playerX <= obs.x + obs.w - inset) {
+      if (prevY !== undefined && prevY > roofY + 28) continue;
+      if (bestY === null || roofY < bestY) {
+        bestY = roofY;
+      }
+    }
+  }
+  return bestY;
 }
 
 /**
@@ -185,9 +234,12 @@ export function stepPlayerPhysics(
   if (player.invulnTimer > 0) {
     player.invulnTimer = Math.max(0, player.invulnTimer - safeDt);
   }
+  if (player.auraTimer > 0) {
+    player.auraTimer = Math.max(0, player.auraTimer - safeDt);
+  }
 
   const justPressed = player.holding && !player.prevHolding;
-  const roofY = getWalkableArchRoofY(player.x, obstacles);
+  const roofY = getWalkableRoofY(player.x, obstacles, player.y);
   const onRoofNow = roofY !== null && Math.abs(player.y - roofY) <= 4;
   const onGroundNow =
     isSupportedByGround(player.x, segments, 12) && Math.abs(player.y - WORLD.GROUND_Y) <= 4;
@@ -233,12 +285,13 @@ export function stepPlayerPhysics(
     if (player.vy < 0) player.vy = 0;
   }
 
-  // 1. Check NON-LETHAL walkable archway rooftop landing first (when descending from above roof)
+  // 1. Check NON-LETHAL walkable one-way rooftop landing (archway, house, or watchtower summit!)
+  const landRoofY = getWalkableRoofY(player.x, obstacles, prevY);
   if (
-    roofY !== null &&
+    landRoofY !== null &&
     player.vy >= 0 &&
-    prevY <= roofY + 22 &&
-    player.y >= roofY
+    prevY <= landRoofY + 28 &&
+    player.y >= landRoofY
   ) {
     if (!player.onGround) {
       justLanded = true;
@@ -246,7 +299,7 @@ export function stepPlayerPhysics(
       player.scaleX = 1.14;
       player.scaleY = 0.88;
     }
-    player.y = roofY;
+    player.y = landRoofY;
     player.vy = 0;
     player.onGround = true;
   } else {
@@ -316,6 +369,7 @@ export function buildObstacleGeometry(
   w: number;
   h: number;
   hitbox: Rect;
+  flameHitbox?: Rect;
   solidForArrows: boolean;
   mountHeight: number;
 } {
@@ -325,16 +379,23 @@ export function buildObstacleGeometry(
     const w = MAP_CROPS.low_brazier.renderedW;
     const h = MAP_CROPS.low_brazier.renderedH;
     const y = baseY - h;
+    // Measured alpha split: upper 0.00..0.46 is pure flame (aura-shieldable), lower 0.50..0.98 is solid stone bowl (always lethal!)
     return {
       x,
       y,
       w,
       h,
       hitbox: {
-        x: x + Math.round(w * 0.22),
-        y: y + Math.round(h * 0.34),
-        w: Math.round(w * 0.56),
-        h: Math.round(h * 0.62),
+        x: x + Math.round(w * 0.14),
+        y: y + Math.round(h * 0.50),
+        w: Math.round(w * 0.72),
+        h: Math.round(h * 0.48),
+      },
+      flameHitbox: {
+        x: x + Math.round(w * 0.24),
+        y: y + Math.round(h * 0.08),
+        w: Math.round(w * 0.52),
+        h: Math.round(h * 0.42),
       },
       solidForArrows: true,
       mountHeight: 0,
@@ -345,16 +406,23 @@ export function buildObstacleGeometry(
     const w = MAP_CROPS.pedestal_brazier.renderedW;
     const h = MAP_CROPS.pedestal_brazier.renderedH;
     const y = WORLD.GROUND_Y - h;
+    // Measured alpha split: upper 0.00..0.24 is pure flame (aura-shieldable), lower 0.26..0.98 is solid stone pedestal (always lethal!)
     return {
       x,
       y,
       w,
       h,
       hitbox: {
+        x: x + Math.round(w * 0.22),
+        y: y + Math.round(h * 0.26),
+        w: Math.round(w * 0.56),
+        h: Math.round(h * 0.72),
+      },
+      flameHitbox: {
         x: x + Math.round(w * 0.24),
-        y: y + Math.round(h * 0.14),
+        y: y + Math.round(h * 0.04),
         w: Math.round(w * 0.52),
-        h: Math.round(h * 0.84),
+        h: Math.round(h * 0.22),
       },
       solidForArrows: true,
       mountHeight: mountHeight || 0,
@@ -370,7 +438,8 @@ export function buildObstacleGeometry(
       y,
       w,
       h,
-      hitbox: { x: x + 10, y: y + 12, w: w - 20, h: h - 14 },
+      hitbox: { x: x + 9, y: y + 24, w: w - 18, h: 23 },
+      flameHitbox: { x: x + 10, y: y + 4, w: w - 20, h: 20 },
       solidForArrows: true,
       mountHeight: 0,
     };
@@ -408,7 +477,28 @@ export function buildObstacleGeometry(
     };
   }
 
-  // watchtower_solid: strictly solid impassable tower
+  if (kind === 'house_solid') {
+    const w = MAP_CROPS.house.renderedW;
+    const h = MAP_CROPS.house.renderedH;
+    const y = WORLD.GROUND_Y - h;
+    // Front/side walls & body are strictly impassable; top tiled roof deck is a safe walkable one-way platform!
+    return {
+      x,
+      y,
+      w,
+      h,
+      hitbox: {
+        x: x + MAP_CROPS.house.wallOffsetX,
+        y: y + MAP_CROPS.house.wallTopOffsetFromTop,
+        w: MAP_CROPS.house.wallW,
+        h: WORLD.GROUND_Y - (y + MAP_CROPS.house.wallTopOffsetFromTop),
+      },
+      solidForArrows: true,
+      mountHeight: 0,
+    };
+  }
+
+  // watchtower_solid: body impassable from sides, top summit roof deck is a safe walkable one-way surface
   const w = MAP_CROPS.tower.renderedW;
   const h = MAP_CROPS.tower.renderedH;
   const y = WORLD.GROUND_Y - h;
@@ -419,9 +509,9 @@ export function buildObstacleGeometry(
     h,
     hitbox: {
       x: x + Math.round(w * 0.18),
-      y: y + Math.round(h * 0.18),
+      y: y + Math.round(h * 0.22),
       w: Math.round(w * 0.64),
-      h: Math.round(h * 0.81),
+      h: Math.round(h * 0.77),
     },
     solidForArrows: true,
     mountHeight: 0,
@@ -511,6 +601,7 @@ export function createInitialPlayer(): PlayerState {
     scaleY: 1,
     tilt: 0.05,
     invulnTimer: 0,
+    auraTimer: 0,
     failReason: null,
   };
 }

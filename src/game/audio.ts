@@ -4,9 +4,11 @@ import { AUDIO_PATHS, type FlowerType, type RunnerId } from './types';
  * Hybrid HTMLAudio + Web Audio engine for Hoamind - Wind Runners.
  * - Background music: wings.mp3 (forced ON on initial home screen load, looped low bed,
  *   starts on the very first user gesture, respects manual MUSIC ON/OFF & tab visibility)
- * - Flight/glider activation SFX: delta.mp3 (decoded Web Audio buffer with clean cooldown/debounce
+ * - Flight/glider activation SFX: delta-power.mp3 (decoded Web Audio buffer with clean cooldown/debounce
  *   and smooth crossfade/release so rapid taps never clip or overlap harshly)
  * - Magic beam salvo SFX: shoot1.mp3 (subtle pitch/gain variance per salvo)
+ * - Diamond aura shield pickup SFX: power.mp3
+ * - Game Over popup SFX: hoamind-victory.mp3 (stops cleanly on restart/revive/menu/visibility loss)
  * - Crisp Web Audio cues for UI clicks, toggles, popups, character select, pickups & impacts,
  *   all routed through a dynamics compressor limiter so SFX cuts cleanly above the music.
  */
@@ -24,17 +26,23 @@ class GameAudio {
   private readonly MUSIC_VOL_FULL = 0.18;
   private readonly MUSIC_VOL_DUCK = 0.07;
 
-  // Decoded Web Audio buffers for zero-latency SFX playback (delta.mp3 & shoot1.mp3)
-  private deltaBuffer: AudioBuffer | null = null;
+  // Decoded Web Audio buffers for zero-latency SFX playback
+  private deltaPowerBuffer: AudioBuffer | null = null;
   private shootBuffer: AudioBuffer | null = null;
+  private powerBuffer: AudioBuffer | null = null;
+  private victoryBuffer: AudioBuffer | null = null;
   private buffersLoading = false;
 
-  // Clean cooldown/debounce & active voice tracking for delta.mp3
+  // Clean cooldown/debounce & active voice tracking for delta-power.mp3
   private lastDeltaMs = 0;
   private readonly DELTA_COOLDOWN_MS = 180;
   private activeDeltaSource: AudioBufferSourceNode | null = null;
   private activeDeltaGain: GainNode | null = null;
   private wasHoldingInAir = false;
+
+  // Active voice tracking for hoamind-victory.mp3 (prevents overlapping glitches on instant restart)
+  private activeVictorySource: AudioBufferSourceNode | null = null;
+  private activeVictoryGain: GainNode | null = null;
 
   // Reusable noise buffer for subtle gliding wind bed
   private noiseBuffer: AudioBuffer | null = null;
@@ -95,6 +103,7 @@ class GameAudio {
     this.syncMusicPlayback();
     if (hidden) {
       this.stopWind();
+      this.stopGameOverVictory();
     }
     if (this.ctx && this.masterGain) {
       const target = hidden ? 0.0001 : 1.0;
@@ -170,11 +179,15 @@ class GameAudio {
     };
 
     void Promise.all([
-      loadOne(AUDIO_PATHS.sfxDelta),
+      loadOne(AUDIO_PATHS.sfxDeltaPower),
       loadOne(AUDIO_PATHS.sfxShoot1),
-    ]).then(([delta, shoot]) => {
-      this.deltaBuffer = delta;
+      loadOne(AUDIO_PATHS.sfxPower),
+      loadOne(AUDIO_PATHS.sfxVictory),
+    ]).then(([deltaPower, shoot, power, victory]) => {
+      this.deltaPowerBuffer = deltaPower;
       this.shootBuffer = shoot;
+      this.powerBuffer = power;
+      this.victoryBuffer = victory;
     });
   }
 
@@ -268,7 +281,7 @@ class GameAudio {
       this.windFilter.Q.setTargetAtTime(1.1, now, 0.06);
       this.wasHoldingInAir = true;
     } else {
-      // Gently let delta.mp3 tail breathe as the glider softens into descent
+      // Gently let delta-power.mp3 tail breathe as the glider softens into descent
       this.windGain.gain.setTargetAtTime(0.036 + speedFactor * 0.028, now, 0.08);
       this.windFilter.frequency.setTargetAtTime(420 + speedFactor * 240, now, 0.08);
       this.windFilter.Q.setTargetAtTime(1.0, now, 0.08);
@@ -311,7 +324,7 @@ class GameAudio {
   }
 
   /**
-   * Real uploaded hang-glider / flight activation SFX: delta.mp3
+   * Real uploaded hang-glider / flight activation SFX: delta-power.mp3
    * Includes clean 180ms cooldown/debounce and smooth fade-out replacement so rapid taps
    * never clip or overlap harshly.
    */
@@ -321,21 +334,21 @@ class GameAudio {
     this.lastDeltaMs = nowMs;
 
     const graph = this.getContext();
-    if (!graph || !this.deltaBuffer) return;
+    if (!graph || !this.deltaPowerBuffer) return;
     const { ctx, bus } = graph;
 
     try {
-      // Smoothly attenuate any active delta voice before triggering a fresh burst
+      // Smoothly attenuate any active flight voice before triggering a fresh burst
       this.fadeDeltaVoice(0.025);
 
       const now = ctx.currentTime;
       const src = ctx.createBufferSource();
-      src.buffer = this.deltaBuffer;
+      src.buffer = this.deltaPowerBuffer;
       src.playbackRate.value = 0.97 + Math.random() * 0.07;
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.74, now + 0.014);
+      gain.gain.linearRampToValueAtTime(0.76, now + 0.014);
 
       src.connect(gain);
       gain.connect(bus);
@@ -548,6 +561,64 @@ class GameAudio {
     this.tone(ctx, bus, 'square', 105, now + 0.04, 0.25, 0.13);
   }
 
+  /** Stop any currently playing hoamind-victory.mp3 voice immediately with smooth short fade */
+  public stopGameOverVictory(): void {
+    if (this.activeVictoryGain && this.ctx) {
+      const src = this.activeVictorySource;
+      const g = this.activeVictoryGain;
+      try {
+        const now = this.ctx.currentTime;
+        g.gain.cancelScheduledValues(now);
+        g.gain.setTargetAtTime(0.0001, now, 0.02);
+        if (src) {
+          src.stop(now + 0.08);
+        }
+      } catch {
+        // Ignore already-stopped node
+      }
+    }
+    this.activeVictorySource = null;
+    this.activeVictoryGain = null;
+  }
+
+  /** Play hoamind-victory.mp3 cleanly when the Game Over popup opens */
+  public playGameOverVictory(): void {
+    this.stopGameOverVictory();
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+
+    if (this.victoryBuffer) {
+      try {
+        const now = ctx.currentTime;
+        const src = ctx.createBufferSource();
+        src.buffer = this.victoryBuffer;
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.84, now + 0.02);
+
+        src.connect(gain);
+        gain.connect(bus);
+        src.start(now);
+
+        this.activeVictorySource = src;
+        this.activeVictoryGain = gain;
+        src.onended = () => {
+          if (this.activeVictorySource === src) {
+            this.activeVictorySource = null;
+            this.activeVictoryGain = null;
+          }
+        };
+        return;
+      } catch {
+        // Fall through to lightweight chime fallback
+      }
+    }
+
+    this.playGameOverSting();
+  }
+
   public playGameOverSting(): void {
     const graph = this.getContext();
     if (!graph) return;
@@ -562,6 +633,7 @@ class GameAudio {
   }
 
   public playRevive(): void {
+    this.stopGameOverVictory();
     const graph = this.getContext();
     if (!graph) return;
     const { ctx, bus } = graph;
@@ -570,6 +642,51 @@ class GameAudio {
       this.tone(ctx, bus, 'sine', freq, now + i * 0.05, 0.38, 0.22);
       this.tone(ctx, bus, 'triangle', freq * 1.5, now + i * 0.05, 0.18, 0.06);
     });
+  }
+
+  /** Real uploaded Diamond Aura Portal pickup SFX: power.mp3 (5s beam & flame immunity) */
+  public playAuraPickup(): void {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+
+    if (this.powerBuffer) {
+      try {
+        const now = ctx.currentTime;
+        const src = ctx.createBufferSource();
+        src.buffer = this.powerBuffer;
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.86, now + 0.015);
+
+        src.connect(gain);
+        gain.connect(bus);
+        src.start(now);
+        return;
+      } catch {
+        // Fall through to harmonic chime fallback
+      }
+    }
+
+    const now = ctx.currentTime;
+    const chord = [587.33, 880, 1174.66, 1760, 2349.32];
+    chord.forEach((freq, i) => {
+      const t = now + i * 0.038;
+      this.tone(ctx, bus, 'sine', freq, t, 0.42, 0.22 - i * 0.015);
+      this.tone(ctx, bus, 'triangle', freq * 1.5, t, 0.22, 0.065);
+    });
+  }
+
+  /** Bright glass-like shield deflection ping when aura absorbs a beam or brazier */
+  public playAuraDeflect(): void {
+    const graph = this.getContext();
+    if (!graph) return;
+    const { ctx, bus } = graph;
+    const now = ctx.currentTime;
+    const jitter = 0.94 + Math.random() * 0.12;
+    this.tone(ctx, bus, 'triangle', 1040 * jitter, now, 0.14, 0.18);
+    this.tone(ctx, bus, 'sine', 1560 * jitter, now + 0.015, 0.18, 0.14);
   }
 
   public playUiClick(): void {

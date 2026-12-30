@@ -13,6 +13,7 @@ export interface GameSprites {
   ground_start_left_gap: HTMLImageElement;
   sheet_archway_tower_bridge: HTMLImageElement;
   sheet_low_brazier_pedestal_brazier: HTMLImageElement;
+  sheet_house: HTMLImageElement;
   loaded: boolean;
 }
 
@@ -50,6 +51,7 @@ export function loadAllSprites(): Promise<GameSprites> {
     loadImg(ASSET_PATHS.ground_start_left_gap),
     loadImg(ASSET_PATHS.sheet_archway_tower_bridge),
     loadImg(ASSET_PATHS.sheet_low_brazier_pedestal_brazier),
+    loadImg(ASSET_PATHS.sheet_house),
   ]).then(
     ([
       bg,
@@ -64,6 +66,7 @@ export function loadAllSprites(): Promise<GameSprites> {
       ground_start_left_gap,
       sheet_archway_tower_bridge,
       sheet_low_brazier_pedestal_brazier,
+      sheet_house,
     ]) => {
       cachedSprites = {
         bg,
@@ -78,6 +81,7 @@ export function loadAllSprites(): Promise<GameSprites> {
         ground_start_left_gap,
         sheet_archway_tower_bridge,
         sheet_low_brazier_pedestal_brazier,
+        sheet_house,
         loaded: true,
       };
       return cachedSprites;

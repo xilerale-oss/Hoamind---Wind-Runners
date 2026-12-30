@@ -29,8 +29,21 @@ export type ObstacleKind =
   | 'brazier_parapet'
   | 'brazier_rooftop'
   | 'watchtower_solid'
+  | 'house_solid'
   | 'archway_passable'
   | 'spiked_gate';
+
+export type ChunkGroupId =
+  | 'GATE_WARMUP'
+  | 'RUIN_CHAIN_DUP'
+  | 'BRIDGE_CROSSING'
+  | 'LONG_VOID_GLIDE'
+  | 'HOUSE_ROOF_ROUTE'
+  | 'TOWER_DETOUR'
+  | 'ARCH_GAUNTLET'
+  | 'BRAZIER_RHYTHM'
+  | 'AURA_RUSH'
+  | 'RECOMBINED_MIX';
 
 export type DecorKind =
   | 'arch_tall'
@@ -86,13 +99,16 @@ export const ASSET_PATHS = {
   sheet_archway_tower_bridge: '/assets/aistudio/sheet_archway_tower_bridge_1022f19c.png',
   sheet_low_brazier_pedestal_brazier:
     '/assets/aistudio/sheet_low_brazier_pedestal_brazier_31bff0d8.png',
+  sheet_house: '/assets/aistudio/sheet_house_4789043e.png',
 } as const;
 
-/** Exact paths to all 3 active uploaded audio assets */
+/** Exact paths to all 5 active uploaded audio assets */
 export const AUDIO_PATHS = {
   musicWings: '/assets/aistudio/wings_c20abba6.mp3',
-  sfxDelta: '/assets/aistudio/delta_7b66c404.mp3',
+  sfxDeltaPower: '/assets/aistudio/delta-power_3d544907.mp3',
   sfxShoot1: '/assets/aistudio/shoot1_f097084a.mp3',
+  sfxPower: '/assets/aistudio/power_bafc353e.mp3',
+  sfxVictory: '/assets/aistudio/hoamind-victory_28850a77.mp3',
 } as const;
 
 export const SHEET_SIZE = { w: 1344, h: 756 } as const;
@@ -136,6 +152,25 @@ export const MAP_CROPS = {
     scale: 0.58,
     renderedW: Math.round(305 * 0.58), // 177
     renderedH: Math.round(609 * 0.58), // 353
+    // Walkable summit roof deck Y offset from GROUND_Y (source ridge y=82, base y=674)
+    rooftopWalkOffsetY: -Math.round((674 - 82) * 0.58), // -343px
+    rooftopInsetX: 22,
+  },
+  house: {
+    sx: 36,
+    sy: 318,
+    sw: 1272,
+    sh: 356,
+    scale: 0.44,
+    renderedW: Math.round(1272 * 0.44), // 560
+    renderedH: Math.round(356 * 0.44), // 157
+    // Walkable tiled roof crest Y offset from GROUND_Y (source ridge y=350, base y=673)
+    rooftopWalkOffsetY: -Math.round((673 - 350) * 0.44), // -142px
+    rooftopInsetX: 34,
+    // Impassable solid body inset strictly inside overhanging eaves and below roof deck
+    wallOffsetX: 46,
+    wallW: 468,
+    wallTopOffsetFromTop: 46,
   },
   bridge: {
     sx: 846,
@@ -210,6 +245,11 @@ export const REVIVE_CONFIG = {
   WELCOME_DING_BANK: 200,
 } as const;
 
+export const AURA_CONFIG = {
+  DURATION: 5.0,
+  PICKUP_RADIUS: 34,
+} as const;
+
 export const WORLD = {
   WIDTH: 1280,
   HEIGHT: 720,
@@ -257,6 +297,7 @@ export interface PlayerState {
   scaleY: number;
   tilt: number;
   invulnTimer: number;
+  auraTimer: number;
   failReason: FailReason | null;
 }
 
@@ -288,7 +329,9 @@ export interface Obstacle {
   y: number;
   w: number;
   h: number;
-  hitbox: Rect;
+  hitbox: Rect; // Solid impassable base/body (never shielded by diamond aura)
+  flameHitbox?: Rect; // Upper brazier flame hazard (shielded by 5s diamond aura)
+  flameExtinguished?: boolean;
   solidForArrows: boolean;
   animPhase: number;
   mountHeight?: number;
@@ -321,6 +364,14 @@ export interface Flower {
   y: number;
   radius: number;
   bobPhase: number;
+}
+
+export interface AuraPortal {
+  active: boolean;
+  x: number;
+  y: number;
+  radius: number;
+  phase: number;
 }
 
 export interface Particle {
@@ -388,6 +439,8 @@ export interface HudSnapshot {
   revivesUsed: number;
   tier: 1 | 2 | 3 | 4;
   tierLabel: string;
+  auraTimeLeft: number;
+  auraDuration: number;
 }
 
 export interface RunSummary extends ScoreBreakdown {

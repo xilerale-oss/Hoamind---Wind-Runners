@@ -19,7 +19,7 @@ import {
   updateMusicPreference,
   updateRunnerPreference,
 } from './game/storage';
-import type { GamePhase, HudSnapshot, Locale, RunSummary, RunnerId } from './game/types';
+import { AURA_CONFIG, type GamePhase, type HudSnapshot, type Locale, type RunSummary, type RunnerId } from './game/types';
 
 function makeInitialHud(): HudSnapshot {
   const progress = loadProgress();
@@ -39,6 +39,8 @@ function makeInitialHud(): HudSnapshot {
     revivesUsed: 0,
     tier: 1,
     tierLabel: 'Dawn',
+    auraTimeLeft: 0,
+    auraDuration: AURA_CONFIG.DURATION,
   };
 }
 
