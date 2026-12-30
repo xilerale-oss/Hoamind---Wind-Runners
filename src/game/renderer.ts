@@ -180,7 +180,7 @@ function drawGroundSegment(ctx: CanvasRenderingContext2D, seg: GroundSegment): v
     return;
   }
 
-  let img: HTMLImageElement | undefined;
+  let img: HTMLImageElement | null | undefined;
   let crop: { sx: number; sy: number; sw: number; sh: number };
   let drawXOffset = 0;
 
@@ -722,7 +722,9 @@ function drawPlayer(
     ctx.scale(sx, sy);
 
     // Render 100% authentic attached Pampi/Jonsi artwork including real trousers & boots!
-    drawCrop(ctx, runSheet, crop, -dw * crop.anchorX, -drawH + 5, dw, drawH);
+    if (runSheet && runSheet.complete && runSheet.naturalWidth > 0) {
+      drawCrop(ctx, runSheet, crop, -dw * crop.anchorX, -drawH + 5, dw, drawH);
+    }
   } else {
     const crop =
       player.animState === 'fly-up'
@@ -733,7 +735,9 @@ function drawPlayer(
     const dw = drawH * (crop.sw / crop.sh);
     ctx.rotate(player.tilt);
     ctx.scale(player.scaleX, player.scaleY);
-    drawCrop(ctx, airSheet, crop, -dw * crop.anchorX, -drawH + 6, dw, drawH);
+    if (airSheet && airSheet.complete && airSheet.naturalWidth > 0) {
+      drawCrop(ctx, airSheet, crop, -dw * crop.anchorX, -drawH + 6, dw, drawH);
+    }
   }
 
   ctx.restore();

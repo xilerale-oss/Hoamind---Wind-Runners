@@ -19,6 +19,7 @@ import {
   updateMusicPreference,
   updateRunnerPreference,
 } from './game/storage';
+import { subscribeSpriteProgress } from './game/sprites';
 import { AURA_CONFIG, type GamePhase, type HudSnapshot, type Locale, type RunSummary, type RunnerId } from './game/types';
 
 function makeInitialHud(): HudSnapshot {
@@ -61,6 +62,14 @@ export default function App() {
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
   const [isLandscape, setIsLandscape] = useState<boolean>(() => isLandscapeViewport());
+  const [assetProgress, setAssetProgress] = useState<number>(0);
+
+  useEffect(() => {
+    return subscribeSpriteProgress((info) => {
+      const pct = info.total > 0 ? Math.round((info.loaded / info.total) * 100) : 100;
+      setAssetProgress(info.tier2Ready ? 100 : pct);
+    });
+  }, []);
 
   useEffect(() => {
     phaseRef.current = phase;
@@ -284,6 +293,7 @@ export default function App() {
           musicEnabled={musicEnabled}
           isFullscreen={isFullscreen}
           locale={locale}
+          assetProgress={assetProgress}
           onSelectRunner={handleSelectRunner}
           onToggleMusic={handleToggleMusic}
           onToggleFullscreen={handleToggleFullscreen}

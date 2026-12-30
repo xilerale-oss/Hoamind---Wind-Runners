@@ -21,6 +21,7 @@ interface MainMenuProps {
   musicEnabled: boolean;
   isFullscreen: boolean;
   locale: Locale;
+  assetProgress?: number;
   onSelectRunner: (runner: RunnerId) => void;
   onToggleMusic: () => void;
   onToggleFullscreen: () => void;
@@ -36,6 +37,7 @@ export function MainMenu({
   musicEnabled,
   isFullscreen,
   locale,
+  assetProgress = 100,
   onSelectRunner,
   onToggleMusic,
   onToggleFullscreen,
@@ -208,11 +210,23 @@ export function MainMenu({
         </div>
       </div>
 
-      {/* Bottom Safe-Area Touch Control Hint */}
-      <div className="flex items-center justify-center">
+      {/* Bottom Safe-Area Touch Control Hint & subtle non-blocking Tier 2 preload hairline */}
+      <div className="flex flex-col items-center justify-center gap-1.5">
         <p className="font-ui text-xs sm:text-sm tracking-[0.08em] text-[#f4ead4]/90 hud-text-shadow">
           {t.touchHint}
         </p>
+        {assetProgress < 100 && (
+          <div
+            className="w-40 h-1 bg-[#132238]/75 overflow-hidden rounded-full"
+            aria-label="Loading assets"
+            data-testid="menu-asset-progress"
+          >
+            <div
+              className="h-full bg-gradient-to-r from-[#67e8f9] via-[#ffe07d] to-[#f4c430] transition-[width] duration-150"
+              style={{ width: `${Math.max(8, Math.min(100, assetProgress))}%` }}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -207,8 +207,11 @@ class GameAudio {
       }
       this.ensureAudioGraph();
       this.ensureWindLoop();
-      this.loadSfxBuffers();
       this.syncMusicPlayback();
+      // Decode Tier 2 SFX buffers asynchronously off the gesture hot path
+      setTimeout(() => {
+        this.loadSfxBuffers();
+      }, 0);
     } catch {
       // Audio unavailable
     }

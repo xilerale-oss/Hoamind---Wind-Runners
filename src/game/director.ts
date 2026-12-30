@@ -398,8 +398,8 @@ export function buildNextIslandPlan(
     // Summit deck horizontal landing line
     flowers.push({ type: 'violet', dx: tx + Math.round(towerW * 0.25), yOffset: towerRoofY - 44 });
     flowers.push({ type: 'violet', dx: tx + Math.round(towerW * 0.75), yOffset: towerRoofY - 44 });
-    // Contextual gold apex floating safely off summit leap
-    placeGold(tx + towerW + 46, towerRoofY - 62);
+    // Contextual gold apex floating safely off summit leap (inside comfortable sky reachability band)
+    placeGold(tx + towerW + 46, towerRoofY - 45);
     // Smooth descending arc
     flowers.push({ type: 'blue', dx: tx + towerW + 124, yOffset: -262 });
     flowers.push({ type: 'blue', dx: tx + towerW + 196, yOffset: -152 });

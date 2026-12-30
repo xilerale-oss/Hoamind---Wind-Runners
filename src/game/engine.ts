@@ -20,8 +20,12 @@ import {
   overlapRect,
   stepPlayerPhysics,
 } from './rules';
-import { loadAllSprites } from './sprites';
+import { loadTieredSprites } from './sprites';
 import { loadProgress, saveProgress } from './storage';
+import {
+  validateAndSanitizeBeamSalvo,
+  validateAndSanitizeIslandPlan,
+} from './validator';
 import {
   AURA_CONFIG,
   FLOWER_VALUES,
@@ -163,7 +167,7 @@ export class WindRunnersEngine {
     this.handleResize();
     this.bindObservers();
 
-    void loadAllSprites();
+    void loadTieredSprites(this.runner);
     this.syncBodyState();
   }
 
@@ -617,7 +621,14 @@ export class WindRunnersEngine {
       count = roll < 0.36 ? 3 : roll < 0.78 ? 2 : 1;
     }
 
-    const beams = buildBeamSalvo(count, Math.random);
+    const rawBeams = buildBeamSalvo(count, Math.random);
+    const validatedBeams = validateAndSanitizeBeamSalvo(
+      rawBeams,
+      count,
+      Math.random,
+      import.meta.env.DEV ? (msg) => console.warn('[WindRunners Validator]', msg) : undefined,
+    );
+    const beams = validatedBeams.value;
     const volleyId = ++this.volleyCounter;
     for (let i = 0; i < beams.length; i++) {
       this.spawnArrowWarning(WORLD.GROUND_Y + beams[i].yOffset, beams[i].angle, volleyId);
@@ -687,7 +698,14 @@ export class WindRunnersEngine {
   }
 
   private spawnNextChunk(): void {
-    const plan = buildNextIslandPlan(this.director, this.elapsedSeconds, Math.random);
+    const isFirstIsland = this.director.islandsSpawned === 0;
+    const rawPlan = buildNextIslandPlan(this.director, this.elapsedSeconds, Math.random);
+    const validated = validateAndSanitizeIslandPlan(
+      rawPlan,
+      isFirstIsland,
+      import.meta.env.DEV ? (msg) => console.warn('[WindRunners Validator]', msg) : undefined,
+    );
+    const plan = validated.value;
     const originX = this.nextChunkX;
 
     for (const tile of plan.groundTiles) {

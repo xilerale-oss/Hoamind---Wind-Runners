@@ -26,6 +26,7 @@ import {
   stepPlayerPhysics,
 } from './rules';
 import {
+  ASSET_PATHS,
   AUDIO_PATHS,
   GAP_LENGTHS,
   GROUND_ART,
@@ -36,6 +37,11 @@ import {
   type GroundSegment,
   type Obstacle,
 } from './types';
+import {
+  maxReachableOpenGapPx,
+  validateAndSanitizeBeamSalvo,
+  validateAndSanitizeIslandPlan,
+} from './validator';
 
 const solidFloor: GroundSegment[] = [
   {
@@ -445,14 +451,109 @@ test('isBrazierKind classifies all braziers and stepPlayerPhysics counts down au
   assert.equal(buildObstacleGeometry('spiked_gate', 200, 0).flameHitbox, undefined);
 });
 
-test('audio paths point exclusively to active uploaded MP3 files without legacy delta references', () => {
-  assert.equal(AUDIO_PATHS.musicWings, '/assets/aistudio/wings_c20abba6.mp3');
-  assert.equal(AUDIO_PATHS.sfxDeltaPower, '/assets/aistudio/delta-power_3d544907.mp3');
-  assert.equal(AUDIO_PATHS.sfxShoot1, '/assets/aistudio/shoot1_f097084a.mp3');
-  assert.equal(AUDIO_PATHS.sfxPower, '/assets/aistudio/power_bafc353e.mp3');
-  assert.equal(AUDIO_PATHS.sfxVictory, '/assets/aistudio/hoamind-victory_28850a77.mp3');
-  const joined = Object.values(AUDIO_PATHS).join(' ');
-  assert.equal(/delta_7b66|deltapack|shoot\.mp3/i.test(joined), false);
+test('asset & audio paths are relative for GitHub Pages and free of legacy delta references', () => {
+  assert.equal(AUDIO_PATHS.musicWings, './assets/aistudio/wings_c20abba6.mp3');
+  assert.equal(AUDIO_PATHS.sfxDeltaPower, './assets/aistudio/delta-power_3d544907.mp3');
+  assert.equal(AUDIO_PATHS.sfxShoot1, './assets/aistudio/shoot1_f097084a.mp3');
+  assert.equal(AUDIO_PATHS.sfxPower, './assets/aistudio/power_bafc353e.mp3');
+  assert.equal(AUDIO_PATHS.sfxVictory, './assets/aistudio/hoamind-victory_28850a77.mp3');
+  const allPaths = [...Object.values(ASSET_PATHS), ...Object.values(AUDIO_PATHS)];
+  assert.ok(allPaths.every((p) => p.startsWith('./assets/aistudio/')), 'all paths must be relative for GH Pages');
+  assert.equal(/delta_7b66|deltapack|shoot\.mp3/i.test(allPaths.join(' ')), false);
+});
+
+test('runtime validator catches & auto-sanitizes unfair grace, gap, clearance, gold, and beam states', () => {
+  let seed = 12345;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+
+  assert.ok(maxReachableOpenGapPx(WORLD.SCROLL_SPEED) >= GAP_LENGTHS.void_long);
+
+  // Clean director plans should pass validator with ZERO violations across 40 islands
+  const dir = createDirectorState();
+  for (let i = 0; i < 40; i++) {
+    const raw = buildNextIslandPlan(dir, i * 3.5, rng);
+    const res = validateAndSanitizeIslandPlan(raw, i === 0);
+    assert.equal(res.sanitized, false, `clean plan ${raw.id} failed validator: ${res.violations.join('; ')}`);
+  }
+
+  // Corrupt grace island (hazards + beam + too short) must be sanitized
+  const badGrace = {
+    ...buildNextIslandPlan(createDirectorState(), 0, rng),
+    groundTiles: [
+      { tileKind: 'ground_start_gate' as const, dx: 0, w: GROUND_ART.FULL_W, isBridgeDeck: false },
+      { tileKind: 'ground_end_right_gap' as const, dx: GROUND_ART.FULL_W, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+    ],
+    obstacles: [{ kind: 'brazier_low' as const, dx: 500, yOffset: 0 }],
+    arrows: [{ delay: 0.2, yOffset: -120 }],
+  };
+  const fixedGrace = validateAndSanitizeIslandPlan(badGrace, true);
+  assert.equal(fixedGrace.sanitized, true);
+  assert.equal(fixedGrace.value.obstacles.length, 0);
+  assert.equal(fixedGrace.value.arrows.length, 0);
+  assert.ok(fixedGrace.value.groundTiles.reduce((a, t) => a + t.w, 0) >= 4.8 * WORLD.SCROLL_SPEED);
+
+  // Corrupt open gap, landing apron, double gold, out-of-bounds gold, and brazier in archway throat
+  const badIsland = {
+    id: 'BAD_1',
+    groupId: 'RECOMBINED_MIX' as const,
+    tier: 2 as const,
+    isSafeGrace: false,
+    gapKindAfter: 'open' as const,
+    gapWidthAfter: 9999,
+    flowerLayoutId: 'calm_stream' as const,
+    groundTiles: [
+      { tileKind: 'ground_start_left_gap' as const, dx: 0, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+      { tileKind: 'ground_mid_ruins' as const, dx: GROUND_ART.HALF_W, w: GROUND_ART.FULL_W, isBridgeDeck: false },
+      { tileKind: 'ground_end_right_gap' as const, dx: GROUND_ART.HALF_W + GROUND_ART.FULL_W, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+    ],
+    obstacles: [
+      { kind: 'brazier_low' as const, dx: 40, yOffset: 0 }, // violates MIN_LANDING_APRON
+      { kind: 'archway_passable' as const, dx: 400, yOffset: 0 },
+      { kind: 'brazier_low' as const, dx: 500, yOffset: 0 }, // inside archway throat
+    ],
+    flowers: [
+      { type: 'gold' as const, dx: 600, yOffset: -900 }, // unreachable ceiling
+      { type: 'gold' as const, dx: 700, yOffset: -120 }, // duplicate gold
+    ],
+    auraPortals: [],
+    arrows: [],
+    totalSpan: 9999,
+  };
+  const fixedIsland = validateAndSanitizeIslandPlan(badIsland, false);
+  assert.equal(fixedIsland.sanitized, true);
+  assert.ok(fixedIsland.value.gapWidthAfter <= GAP_LENGTHS.void_long);
+  assert.equal(fixedIsland.value.obstacles.length, 1);
+  assert.equal(fixedIsland.value.obstacles[0].kind, 'archway_passable');
+  assert.equal(fixedIsland.value.flowers.filter((f) => f.type === 'gold').length, 1);
+  assert.ok(fixedIsland.value.flowers[0].yOffset >= -390);
+
+  // Corrupt missing bridge tile auto-inserted flush
+  const missingBridge = {
+    ...badIsland,
+    gapKindAfter: 'bridge' as const,
+    gapWidthAfter: GROUND_ART.BRIDGE_DEFAULT_W,
+    obstacles: [],
+    flowers: [],
+  };
+  const fixedBridge = validateAndSanitizeIslandPlan(missingBridge, false);
+  assert.ok(fixedBridge.value.groundTiles.some((t) => t.isBridgeDeck && t.w >= GROUND_ART.BRIDGE_DEFAULT_W));
+
+  // Corrupt beam salvo auto-falls back to guaranteed passable corridor
+  const fixedSalvo = validateAndSanitizeBeamSalvo(
+    [
+      { yOffset: -120, angle: 0 },
+      { yOffset: -135, angle: 0 },
+    ],
+    2,
+    rng,
+  );
+  assert.equal(fixedSalvo.sanitized, true);
+  assert.equal(fixedSalvo.value.length, 2);
+  const sSorted = [...fixedSalvo.value].sort((a, b) => a.yOffset - b.yOffset);
+  assert.ok(sSorted[1].yOffset - sSorted[0].yOffset >= PHYSICS.MIN_BEAM_CORRIDOR_PX);
 });
 
 test('beam salvo generator guarantees >= MIN_BEAM_CORRIDOR_PX passable gaps for 1, 2, and 3 simultaneous beams', () => {

@@ -84,31 +84,31 @@ export const DIFFICULTY_TIERS: readonly DifficultyTierInfo[] = [
   { tier: 4, label: 'Tempest', minDistance: 700, maxSalvoCount: 3, beamIntervalMult: 0.60, longVoidChance: 0.52 },
 ] as const;
 
-/** Exact paths to all 12 attached reference assets */
+/** Exact paths to all 13 active uploaded image assets (relative for GitHub Pages subpath compatibility) */
 export const ASSET_PATHS = {
-  bg: '/assets/aistudio/bg_mountain_valley_sunrise_16-9_8b348e0b.png',
-  flowers: '/assets/aistudio/hoamind_flowers_gold-violet-blue_acd35efe.png',
-  pampiRun: '/assets/aistudio/pampi_img1_run_L-R_delta-folded_b0de0155.png',
-  pampiAir: '/assets/aistudio/pampi_img2_fly-up_glide-down_fail-broken_954e40f3.png',
-  jonsiRun: '/assets/aistudio/jonsi_img1_run_L-R_delta-folded_4e5e0741.png',
-  jonsiAir: '/assets/aistudio/jonsi_img2_fly-up_glide-down_fail-broken_387adf9a.png',
-  ground_start_gate: '/assets/aistudio/ground_start_gate_04835e1a.png',
-  ground_mid_ruins: '/assets/aistudio/ground_mid_ruins_e287c1b5.png',
-  ground_end_right_gap: '/assets/aistudio/ground_end_right_gap_e420cc3b.png',
-  ground_start_left_gap: '/assets/aistudio/ground_start_left_gap_8c004ea2.png',
-  sheet_archway_tower_bridge: '/assets/aistudio/sheet_archway_tower_bridge_1022f19c.png',
+  bg: './assets/aistudio/bg_mountain_valley_sunrise_16-9_8b348e0b.png',
+  flowers: './assets/aistudio/hoamind_flowers_gold-violet-blue_acd35efe.png',
+  pampiRun: './assets/aistudio/pampi_img1_run_L-R_delta-folded_b0de0155.png',
+  pampiAir: './assets/aistudio/pampi_img2_fly-up_glide-down_fail-broken_954e40f3.png',
+  jonsiRun: './assets/aistudio/jonsi_img1_run_L-R_delta-folded_4e5e0741.png',
+  jonsiAir: './assets/aistudio/jonsi_img2_fly-up_glide-down_fail-broken_387adf9a.png',
+  ground_start_gate: './assets/aistudio/ground_start_gate_04835e1a.png',
+  ground_mid_ruins: './assets/aistudio/ground_mid_ruins_e287c1b5.png',
+  ground_end_right_gap: './assets/aistudio/ground_end_right_gap_e420cc3b.png',
+  ground_start_left_gap: './assets/aistudio/ground_start_left_gap_8c004ea2.png',
+  sheet_archway_tower_bridge: './assets/aistudio/sheet_archway_tower_bridge_1022f19c.png',
   sheet_low_brazier_pedestal_brazier:
-    '/assets/aistudio/sheet_low_brazier_pedestal_brazier_31bff0d8.png',
-  sheet_house: '/assets/aistudio/sheet_house_4789043e.png',
+    './assets/aistudio/sheet_low_brazier_pedestal_brazier_31bff0d8.png',
+  sheet_house: './assets/aistudio/sheet_house_4789043e.png',
 } as const;
 
-/** Exact paths to all 5 active uploaded audio assets */
+/** Exact paths to all 5 active uploaded audio assets (relative for GitHub Pages subpath compatibility) */
 export const AUDIO_PATHS = {
-  musicWings: '/assets/aistudio/wings_c20abba6.mp3',
-  sfxDeltaPower: '/assets/aistudio/delta-power_3d544907.mp3',
-  sfxShoot1: '/assets/aistudio/shoot1_f097084a.mp3',
-  sfxPower: '/assets/aistudio/power_bafc353e.mp3',
-  sfxVictory: '/assets/aistudio/hoamind-victory_28850a77.mp3',
+  musicWings: './assets/aistudio/wings_c20abba6.mp3',
+  sfxDeltaPower: './assets/aistudio/delta-power_3d544907.mp3',
+  sfxShoot1: './assets/aistudio/shoot1_f097084a.mp3',
+  sfxPower: './assets/aistudio/power_bafc353e.mp3',
+  sfxVictory: './assets/aistudio/hoamind-victory_28850a77.mp3',
 } as const;
 
 export const SHEET_SIZE = { w: 1344, h: 756 } as const;
