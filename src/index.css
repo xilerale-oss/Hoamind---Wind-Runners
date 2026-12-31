@@ -18,9 +18,9 @@
   --hoa-ink-stroke: #1c140a;
   --hoa-ink-shadow: #140e07;
 
-  --font-display: "Cinzel", "Cormorant Garamond", Georgia, serif;
-  --font-ui: "Montserrat", "Inter", system-ui, sans-serif;
-  --font-num: "Montserrat", "Inter", system-ui, sans-serif;
+  --font-display: "Exo 2", system-ui, sans-serif;
+  --font-ui: "Exo 2", system-ui, sans-serif;
+  --font-num: "Exo 2", system-ui, sans-serif;
 }
 
 * {
@@ -38,42 +38,56 @@ body,
   overflow: hidden;
   background: linear-gradient(180deg, var(--hoa-bg-top) 0%, var(--hoa-bg-bottom) 100%);
   color: #f4f1e6;
-  font-family: var(--font-ui);
+  font-family: "Exo 2", system-ui, sans-serif;
+  text-transform: uppercase;
   overscroll-behavior: none;
   touch-action: manipulation;
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* Vietnamese diacritic-safe line height & fallback serif */
-html[lang="vi"] .title-carved,
-html[lang="vi"] .title-carved-sub,
-html[lang="vi"] .font-display {
-  font-family: "Cormorant Garamond", "Cinzel", Georgia, serif;
-  line-height: 1.24;
+button,
+input,
+select,
+textarea,
+p,
+span,
+h1,
+h2,
+h3,
+h4,
+label,
+div {
+  font-family: "Exo 2", system-ui, sans-serif;
+  text-transform: uppercase;
 }
 
 .font-display {
-  font-family: var(--font-display);
+  font-family: "Exo 2", system-ui, sans-serif;
+  font-weight: 800;
   text-transform: uppercase;
-  line-height: 1.18;
+  line-height: 1.24;
 }
 
 .font-ui {
-  font-family: var(--font-ui);
+  font-family: "Exo 2", system-ui, sans-serif;
+  text-transform: uppercase;
   letter-spacing: 0.08em;
+  line-height: 1.24;
 }
 
 .font-num {
-  font-family: var(--font-num);
+  font-family: "Exo 2", system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
 }
 
-/* Imperial engraved beveled gold serif title */
+/* Engraved beveled gold title treatment (Exo 2 UPPERCASE, weight & size hierarchy) */
 .title-carved {
-  font-family: var(--font-display);
+  font-family: "Exo 2", system-ui, sans-serif;
+  font-weight: 900;
   text-transform: uppercase;
-  line-height: 1.2;
+  line-height: 1.24;
   letter-spacing: 0.06em;
   background: linear-gradient(180deg, #fff0b8 0%, #e5b84b 52%, #8c5a14 100%);
   -webkit-background-clip: text;
@@ -84,14 +98,15 @@ html[lang="vi"] .font-display {
 }
 
 .title-carved-sub {
-  font-family: var(--font-display);
+  font-family: "Exo 2", system-ui, sans-serif;
+  font-weight: 800;
   text-transform: uppercase;
-  line-height: 1.2;
+  line-height: 1.24;
   color: #fff0b8;
   text-shadow:
     0 2px 0 #140e07,
     0 4px 12px rgba(10, 14, 24, 0.85);
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
 }
 
 /* 45-degree chamfered octagonal geometry (8–12px corners) */

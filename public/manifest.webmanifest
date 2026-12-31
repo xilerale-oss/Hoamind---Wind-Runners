@@ -1,0 +1,28 @@
+{
+  "name": "HOAMIND — WIND RUNNERS",
+  "short_name": "HOAMIND",
+  "description": "High-altitude landscape endless runner above a golden sunrise valley. Run and glide as PAMPI or JONSI.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0E1827",
+  "theme_color": "#0E1827",
+  "icons": [
+    {
+      "src": "./assets/aistudio/hoamind-wind-runners-icon_fd89e8d0.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "./assets/aistudio/hoamind-wind-runners-cover_ca200dea.png",
+      "sizes": "1344x756",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "HOAMIND — WIND RUNNERS"
+    }
+  ]
+}

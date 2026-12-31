@@ -107,8 +107,8 @@ export function createDirectorState(): IslandDirectorState {
     peaksSinceBreather: 0,
     heavyStreak: 0,
     longVoidCooldown: 1,
-    auraCooldown: 1,
-    goldCooldown: 3,
+    auraCooldown: 2,
+    goldCooldown: 0,
   };
 }
 
@@ -166,14 +166,187 @@ function pickVariant(
   return pool[Math.floor(rng() * pool.length)];
 }
 
+// ---------------------------------------------------------------------------
+// Curated Mixed-Color Endless-Runner Pattern Library
+// Inspired by classic arcade runners (Jetpack Joyride / Alto / Cookie Run):
+//   - Blue (10 DING, ~60%): leading guide rails, ramps, landing trails & low beats
+//   - Violet (100 DING, ~33%): apex rewards, wave crests, roof peaks & combo end-caps
+//   - Gold (10 000 DING, ~6%): exciting, reachable jackpot crowns (max 1 per island)
+// ZERO random color flipping, ZERO sterile monochrome walls, ZERO lethal overlaps!
+// ---------------------------------------------------------------------------
+
+/** Place a curated, explicit color-sequenced horizontal row (e.g. B-B-V-B, B-V-G-V-B). */
+function addPatternRow(
+  out: IslandFlowerPlan[],
+  startX: number,
+  spacing: number,
+  yOffset: number,
+  seq: readonly FlowerType[],
+): void {
+  for (let i = 0; i < seq.length; i++) {
+    out.push({
+      type: seq[i],
+      dx: Math.round(startX + i * spacing),
+      yOffset: Math.round(yOffset),
+    });
+  }
+}
+
 /**
- * Decoupled, high-variety chunk director:
- *   - Scenery, ground silhouettes (compact 834px / standard 1667px / dual 2500px), wooden_bridge
- *     spans, and ALL 6 assets across all 3 sprite sheets stay richly active from Island 1 onward
- *     with NO coupling to difficulty tier!
- *   - Difficulty progression is driven strictly by magic beams in engine.ts + DIFFICULTY_TIERS.
- *   - Short rest beats (compact bridge hops & landing aprons) are woven in naturally so runs
- *     never stall into long empty flat rest zones.
+ * Height-synced sine glide wave:
+ * Blue marks valleys/glide flow while Violet automatically highlights the wave crests!
+ */
+function addPatternWave(
+  out: IslandFlowerPlan[],
+  startX: number,
+  count: number,
+  spacing: number,
+  baseY: number,
+  ampY: number,
+  phase = 0,
+  crestGoldIdx = -1,
+): void {
+  for (let i = 0; i < count; i++) {
+    const t = count <= 1 ? 0.5 : i / (count - 1);
+    const wave = Math.sin(t * Math.PI * 2 + phase);
+    const yOffset = Math.round(baseY - wave * ampY);
+    let type: FlowerType = wave >= 0.45 ? 'violet' : 'blue';
+    if (i === crestGoldIdx) type = 'gold';
+    out.push({
+      type,
+      dx: Math.round(startX + i * spacing),
+      yOffset,
+    });
+  }
+}
+
+/** Directional entry/exit ramp with explicit color rhythm (e.g. B-B-V up, V-B-B down). */
+function addPatternRamp(
+  out: IslandFlowerPlan[],
+  startX: number,
+  endX: number,
+  startY: number,
+  endY: number,
+  seq: readonly FlowerType[],
+): void {
+  const count = seq.length;
+  for (let i = 0; i < count; i++) {
+    const t = count <= 1 ? 0.5 : i / (count - 1);
+    out.push({
+      type: seq[i],
+      dx: Math.round(startX + (endX - startX) * t),
+      yOffset: Math.round(startY + (endY - startY) * t),
+    });
+  }
+}
+
+/** Symmetric parabolic jump arc following an explicit color sequence (e.g. B-V-B, B-V-G-V-B). */
+function addPatternArc(
+  out: IslandFlowerPlan[],
+  centerX: number,
+  spanW: number,
+  baseY: number,
+  peakY: number,
+  seq: readonly FlowerType[],
+): void {
+  const count = seq.length;
+  const half = spanW * 0.5;
+  for (let i = 0; i < count; i++) {
+    const t = count <= 1 ? 0.5 : i / (count - 1);
+    const arc = Math.sin(t * Math.PI);
+    out.push({
+      type: seq[i],
+      dx: Math.round(centerX - half + t * spanW),
+      yOffset: Math.round(baseY + (peakY - baseY) * arc),
+    });
+  }
+}
+
+/**
+ * Safe parabolic vault arc strictly ABOVE a brazier's stone base AND flame!
+ * Uses crisp mixed-color guidance (B-V-B, V-G-V, or B-G-B) — never inside lethal flame.
+ */
+function addBrazierVaultArc(
+  out: IslandFlowerPlan[],
+  brazierX: number,
+  kind: 'brazier_low' | 'brazier_pedestal',
+  seq: readonly FlowerType[],
+): void {
+  if (kind === 'brazier_low') {
+    const cx = brazierX + MAP_CROPS.low_brazier.renderedW * 0.5; // +38
+    // Flame ends at yOffset=-64; excluded band with 28px margin is -92..-9.
+    // Peak at -154 (62px above exclusion!), flanking points well outside X bounds!
+    addPatternArc(out, cx, 188, -106, -154, seq);
+  } else {
+    const cx = brazierX + MAP_CROPS.pedestal_brazier.renderedW * 0.5; // +41
+    // Flame ends at yOffset=-144; excluded band with 28px margin is -172..-87.
+    // Peak at -242 (70px above exclusion!), flanking points well outside X bounds!
+    addPatternArc(out, cx, 224, -172, -242, seq);
+  }
+}
+
+/** Dual-lane archway rewards: safe lower lane (B-B-V-B) + thrilling upper roof arc (B-V-G-V-B or B-B-V-B-B). */
+function addArchwayDualRoutes(
+  out: IslandFlowerPlan[],
+  ax: number,
+  withGoldCrown = false,
+): void {
+  const archW = MAP_CROPS.archway.renderedW;
+  const archRoofY = MAP_CROPS.archway.rooftopWalkOffsetY; // -239
+  // Lower route: brisk, welcoming run under the lintel with a Violet beat
+  addPatternRow(out, ax + 56, 82, -52, ['blue', 'blue', 'violet', 'blue']);
+  // Upper roof route: high-road payoff arc rewarding players who climb
+  const upperSeq: readonly FlowerType[] = withGoldCrown
+    ? ['blue', 'violet', 'gold', 'violet', 'blue']
+    : ['blue', 'blue', 'violet', 'blue', 'blue'];
+  addPatternArc(out, ax + archW * 0.5, 272, archRoofY - 38, archRoofY - 76, upperSeq);
+}
+
+/** House rooftop sequence: symmetric crest arc or clean escalating row, optionally crowned in Gold. */
+function addHouseRoofLine(
+  out: IslandFlowerPlan[],
+  hx: number,
+  useCrest: boolean,
+  withGoldCrown = false,
+): void {
+  const houseRoofY = MAP_CROPS.house.rooftopWalkOffsetY; // -140
+  const seq: readonly FlowerType[] = withGoldCrown
+    ? ['blue', 'violet', 'gold', 'violet', 'blue']
+    : useCrest
+      ? ['blue', 'blue', 'violet', 'blue', 'blue']
+      : ['blue', 'blue', 'violet', 'blue', 'violet'];
+  if (useCrest) {
+    addPatternArc(out, hx + MAP_CROPS.house.renderedW * 0.5, 420, houseRoofY - 46, houseRoofY - 82, seq);
+  } else {
+    addPatternRow(out, hx + 68, 104, houseRoofY - 48, seq);
+  }
+}
+
+/** Vertical watchtower summit sequence: climbing ramp -> crowned summit -> landing descent. */
+function addTowerSummitRoute(
+  out: IslandFlowerPlan[],
+  tx: number,
+  withEntryRamp: boolean,
+  withExitDescent: boolean,
+  withSummitGold = false,
+): void {
+  const towerW = MAP_CROPS.tower.renderedW; // 177
+  const towerRoofY = MAP_CROPS.tower.rooftopWalkOffsetY; // -343
+  if (withEntryRamp) {
+    addPatternRamp(out, tx - 196, tx - 46, -124, -296, ['blue', 'blue', 'violet']);
+  }
+  const summitSeq: readonly FlowerType[] = withSummitGold
+    ? ['violet', 'gold', 'violet']
+    : ['blue', 'violet', 'blue'];
+  addPatternRow(out, tx + 32, Math.round((towerW - 64) / 2), towerRoofY - 46, summitSeq);
+  if (withExitDescent) {
+    addPatternRamp(out, tx + towerW + 52, tx + towerW + 216, -304, -128, ['violet', 'blue', 'blue']);
+  }
+}
+
+/**
+ * Decoupled, high-variety chunk director with clean geometric flower choreography
+ * and natural Diamond Aura Portal placement (ZERO lethal overlaps, ZERO chaotic mixing).
  */
 export function buildNextIslandPlan(
   state: IslandDirectorState,
@@ -193,7 +366,6 @@ export function buildNextIslandPlan(
     state.peaksSinceBreather >= COMPOSITION_BUDGET.MAX_PEAKS_BEFORE_BREATHER &&
     state.lastGroupId !== 'BREATHER_SANCTUARY';
   const blockHeavy = state.heavyStreak >= COMPOSITION_BUDGET.MAX_HEAVY_STREAK;
-  // Bias gently toward compact 0-mid bridge/gap islands if the last 2 islands shared the same length
   const favorCompact = state.sameGroundLenStreak >= 2 && state.lastMidCount >= 1;
 
   let groupId: ChunkGroupId;
@@ -211,7 +383,7 @@ export function buildNextIslandPlan(
         { id: 'BRAZIER_RHYTHM', weight: 16 },
         { id: 'BRIDGE_CROSSING', weight: favorCompact ? 26 : 16 },
         { id: 'LONG_VOID_GLIDE', weight: state.longVoidCooldown <= 0 ? (favorCompact ? 22 : 14) : 4 },
-        { id: 'AURA_RUSH', weight: state.auraCooldown <= 0 ? 15 : 4 },
+        { id: 'AURA_RUSH', weight: state.auraCooldown <= 0 ? 22 : 0 },
         { id: 'RUIN_CHAIN_DUP', weight: 12 },
         { id: 'BREATHER_SANCTUARY', weight: state.lastIntensity === 'peak' ? 7 : 3 },
       ],
@@ -226,28 +398,21 @@ export function buildNextIslandPlan(
   const startTile: GroundTileKind = isFirst ? 'ground_start_gate' : 'ground_start_left_gap';
   const startW = isFirst ? GROUND_ART.FULL_W : GROUND_ART.HALF_W;
 
-  // Tightly matched ground profiles (ZERO 3333px empty marathon slabs!):
-  //   - 0 mid (834px  = 2.06s): brisk compact hop strips paired with wooden_bridge or wide gap
-  //   - 1 mid (1667px = 4.12s): dense showcase island (house, tower, arch, arch+tower, braziers)
-  //   - 2 mid (2500px = 6.17s): strictly dual-feature house+arch or dense aura gauntlet
   let midCount = 1;
   if (groupId === 'GATE_WARMUP') {
-    midCount = 1; // 833 + 833 + 417 = 2083px ≈ 5.14s opening grace corridor
+    midCount = 1;
   } else if (groupId === 'BREATHER_SANCTUARY') {
-    midCount = 0; // Compact 834px recovery strip + wooden bridge (~2.7–3.0s total!)
+    midCount = 0;
   } else if (groupId === 'BRIDGE_CROSSING') {
     midCount = variantId === 'compact_hop' ? 0 : 1;
   } else if (groupId === 'LONG_VOID_GLIDE') {
     midCount = variantId === 'compact_launch' ? 0 : 1;
   } else if (groupId === 'RECOMBINED_MIX') {
-    // arch+tower (778px) fits snugly in 1667px; house+arch (1161px) uses 2500px + flanking brazier
     midCount = variantId === 'house_then_arch' || variantId === 'arch_then_house' ? 2 : 1;
   } else if (groupId === 'AURA_RUSH') {
     midCount = variantId === 'dense_skim' ? 2 : 1;
-  } else if (groupId === 'HOUSE_ROOF_ROUTE') {
-    midCount = 1; // long_house (560) + flanking brazier (76) + clearances fits densely in 1667px!
   } else {
-    midCount = 1; // TOWER_DETOUR, ARCH_GAUNTLET, BRAZIER_RHYTHM, RUIN_CHAIN_DUP
+    midCount = 1;
   }
 
   const groundTiles: IslandGroundPlan[] = [];
@@ -281,7 +446,6 @@ export function buildNextIslandPlan(
 
   const islandSolidLen = cursor;
 
-  // Constant gap & wooden_bridge variety decoupled from difficulty tier
   let gapKindAfter: 'open' | 'bridge';
   if (recipe.allowGapAfter === 'bridge' || variantId === 'bridge_exit') {
     gapKindAfter = 'bridge';
@@ -342,7 +506,6 @@ export function buildNextIslandPlan(
   const arrows: IslandArrowPlan[] = [];
   let flowerLayoutId: FlowerLayoutId = 'calm_stream';
 
-  // Enforce safe landing apron so no structure/brazier EVER blocks a bridge/gap landing!
   const safeStartX = isFirst ? 560 : MIN_LANDING_APRON;
   const safeEndX = islandSolidLen - (midCount === 0 ? 150 : 180);
 
@@ -351,136 +514,99 @@ export function buildNextIslandPlan(
   const archW = MAP_CROPS.archway.renderedW;
   const towerW = MAP_CROPS.tower.renderedW;
   const houseW = MAP_CROPS.house.renderedW;
-  const archRoofY = MAP_CROPS.archway.rooftopWalkOffsetY;
   const houseRoofY = MAP_CROPS.house.rooftopWalkOffsetY;
   const towerRoofY = MAP_CROPS.tower.rooftopWalkOffsetY;
 
   let spawnedAuraThisIsland = false;
   let goldPlacedOnIsland = false;
 
-  // Rarity & difficulty weighting preserved (Blue 10 DING dominant, Violet 100 DING moderate, Gold 10 000 DING rare high-risk)
-  const placeGold = (dx: number, yOffset: number, highRiskWindow = false): void => {
-    const chance = !highRiskWindow ? 0 : 0.18;
+  // Balanced, rewarding Gold slot: max 1 per island, naturally appearing every ~1.5-2 islands!
+  const claimGoldSlot = (chance = 0.62): boolean => {
     if (goldPlacedOnIsland || state.goldCooldown > 0 || rng() >= chance) {
-      flowers.push({ type: 'violet', dx, yOffset });
-      return;
+      return false;
     }
     goldPlacedOnIsland = true;
-    state.goldCooldown = 5;
-    flowers.push({ type: 'gold', dx, yOffset });
+    state.goldCooldown = 1;
+    return true;
   };
 
   if (groupId === 'GATE_WARMUP') {
-    // ~5.14s safe opening corridor teaching lift/glide cadence
-    for (let i = 0; i < 10; i++) {
-      const x = safeStartX + 40 + i * 124;
-      if (x > islandSolidLen - 140) break;
-      const wave = Math.sin(i * 0.72) * 34;
-      flowers.push({
-        type: i === 4 || i === 9 ? 'violet' : 'blue',
-        dx: x,
-        yOffset: Math.round(-68 - wave),
-      });
-    }
+    // Instant visual tutorial in the ~5s safe opening corridor:
+    // Smooth wave (Blue valleys + Violet crests) leading into a welcoming B-G-B jump arc!
+    addPatternWave(flowers, safeStartX + 40, 6, 108, -88, 30, 0);
+    addPatternArc(flowers, safeStartX + 990, 320, -84, -148, ['blue', 'gold', 'blue']);
+    goldPlacedOnIsland = true;
+    state.goldCooldown = 1;
     flowerLayoutId = 'sine_wave';
   } else if (groupId === 'BREATHER_SANCTUARY') {
-    // Compact 834px brisk recovery strip opening directly onto a wooden_bridge!
+    // Compact 834px brisk recovery strip leading cleanly onto wooden_bridge
     if (variantId === 'single_lantern') {
-      const bx = 360;
+      const bx = 368;
       obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
-      flowers.push({ type: 'blue', dx: bx - 84, yOffset: -84 });
-      flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -162 });
-      flowers.push({ type: 'blue', dx: bx + lowW + 102, yOffset: -94 });
+      addBrazierVaultArc(flowers, bx, 'brazier_low', ['blue', 'violet', 'blue']);
       flowerLayoutId = 'calm_stream';
     } else if (variantId === 'aura_pause' && state.auraCooldown <= 0) {
-      auraPortals.push({ dx: 340, yOffset: -148 });
+      // Natural jump-height diamond pickup in wide-open recovery space before next chunk!
+      auraPortals.push({ dx: 416, yOffset: -108 });
       spawnedAuraThisIsland = true;
-      for (let i = 0; i < 3; i++) {
-        flowers.push({
-          type: i === 1 ? 'violet' : 'blue',
-          dx: 465 + i * 102,
-          yOffset: -98 - Math.round(Math.sin(i * 1.1) * 28),
-        });
-      }
+      addPatternRow(flowers, 540, 76, -86, ['blue', 'violet', 'blue']);
       flowerLayoutId = 'sine_wave';
     } else {
-      // Sweeping short lotus ribbon lifting cleanly onto the wooden_bridge
-      for (let i = 0; i < 4; i++) {
-        flowers.push({
-          type: i === 2 ? 'violet' : 'blue',
-          dx: 310 + i * 124,
-          yOffset: -88 - Math.round(Math.sin(i * 0.9) * 38),
-        });
-      }
+      // Crisp gliding wave inviting the bridge hop
+      addPatternWave(flowers, 310, 4, 118, -94, 34, 0);
       flowerLayoutId = 'sine_wave';
     }
   } else if (groupId === 'HOUSE_ROOF_ROUTE') {
-    // Compact 1667px island tightly featuring long_house + flanking brazier!
     const useInverted = variantId === 'inverted';
     const useCrest = variantId === 'roof_crest';
-    const hx = useInverted ? safeEndX - houseW - 18 : safeStartX + 42;
+    const hx = useInverted ? safeEndX - houseW - 18 : safeStartX + 44;
     obstacles.push({ kind: 'house_solid', dx: hx, yOffset: 0 });
 
-    // Entry lift onto tiled roof
-    flowers.push({ type: 'blue', dx: hx - 118, yOffset: houseRoofY + 26 });
-    flowers.push({ type: 'blue', dx: hx - 54, yOffset: houseRoofY - 18 });
-
-    // Rooftop trail
-    for (let i = 0; i < 6; i++) {
-      const progress = i / 5;
-      const crestLift = useCrest ? Math.round(Math.sin(progress * Math.PI) * 30) : 0;
-      flowers.push({
-        type: i === 2 || i === 4 ? 'violet' : 'blue',
-        dx: hx + 58 + i * 88,
-        yOffset: houseRoofY - 46 - crestLift,
-      });
-    }
-
+    const roofGold = claimGoldSlot(0.58);
     if (useInverted) {
       const leadBx = hx - MIN_STRUCTURE_CLEARANCE - lowW;
       if (leadBx >= safeStartX) {
         obstacles.push({ kind: 'brazier_low', dx: leadBx, yOffset: 0 });
-        flowers.push({ type: 'violet', dx: leadBx + lowW * 0.5, yOffset: -162 });
+        addBrazierVaultArc(flowers, leadBx, 'brazier_low', ['blue', 'violet', 'blue']);
+      } else {
+        addPatternRamp(flowers, hx - 160, hx - 20, -82, houseRoofY - 36, ['blue', 'blue', 'violet']);
       }
+      addHouseRoofLine(flowers, hx, useCrest, roofGold);
     } else {
+      addHouseRoofLine(flowers, hx, useCrest, roofGold);
       const trailBx = hx + houseW + MIN_STRUCTURE_CLEARANCE;
       if (trailBx + lowW <= safeEndX + 40) {
         obstacles.push({ kind: 'brazier_low', dx: trailBx, yOffset: 0 });
-        flowers.push({ type: 'blue', dx: hx + houseW + 110, yOffset: -96 });
-        placeGold(trailBx + lowW * 0.5, -172, false);
+        addBrazierVaultArc(flowers, trailBx, 'brazier_low', ['blue', 'violet', 'blue']);
       } else {
-        flowers.push({ type: 'blue', dx: hx + houseW + 84, yOffset: houseRoofY + 18 });
+        addPatternRamp(flowers, hx + houseW + 24, hx + houseW + 164, houseRoofY - 26, -74, ['violet', 'blue', 'blue']);
       }
     }
     flowerLayoutId = useCrest ? 'sine_wave' : 'high_low_alt';
   } else if (groupId === 'TOWER_DETOUR') {
-    // Crisp 1667px vertical watchtower showcase framed by well-spaced animated braziers
     const ratio = variantId === 'offset_early' ? 0.34 : variantId === 'inverted_approach' ? 0.62 : 0.48;
-    const tx = Math.max(safeStartX + 40, Math.min(safeEndX - towerW - 40, Math.round((safeStartX + safeEndX - towerW) * ratio)));
+    const tx = Math.max(
+      safeStartX + 40,
+      Math.min(safeEndX - towerW - 40, Math.round((safeStartX + safeEndX - towerW) * ratio)),
+    );
     obstacles.push({ kind: 'watchtower_solid', dx: tx, yOffset: 0 });
 
     const leadBx = tx - MIN_STRUCTURE_CLEARANCE - lowW;
-    if (leadBx >= safeStartX) {
+    const hasLeadBrazier = leadBx >= safeStartX;
+    if (hasLeadBrazier) {
       obstacles.push({ kind: 'brazier_low', dx: leadBx, yOffset: 0 });
-      flowers.push({ type: 'violet', dx: leadBx + lowW * 0.5, yOffset: -160 });
-    } else {
-      flowers.push({ type: 'blue', dx: tx - 180, yOffset: -158 });
+      addBrazierVaultArc(flowers, leadBx, 'brazier_low', ['blue', 'violet', 'blue']);
     }
 
     const trailBx = tx + towerW + MIN_STRUCTURE_CLEARANCE;
-    if (trailBx + pedW <= safeEndX + 30) {
+    const hasTrailBrazier = trailBx + pedW <= safeEndX + 30;
+    if (hasTrailBrazier) {
       obstacles.push({ kind: 'brazier_pedestal', dx: trailBx, yOffset: 0 });
-      flowers.push({ type: 'blue', dx: trailBx + pedW * 0.5, yOffset: -236 });
-    } else {
-      flowers.push({ type: 'blue', dx: tx + towerW + 196, yOffset: -152 });
+      addBrazierVaultArc(flowers, trailBx, 'brazier_pedestal', ['blue', 'violet', 'blue']);
     }
 
-    flowers.push({ type: 'blue', dx: tx - 102, yOffset: -268 });
-    flowers.push({ type: 'blue', dx: tx - 22, yOffset: towerRoofY - 26 });
-    flowers.push({ type: 'violet', dx: tx + Math.round(towerW * 0.25), yOffset: towerRoofY - 44 });
-    flowers.push({ type: 'violet', dx: tx + Math.round(towerW * 0.75), yOffset: towerRoofY - 44 });
-    placeGold(tx + towerW + 46, towerRoofY - 45, true);
-    flowers.push({ type: 'blue', dx: tx + towerW + 124, yOffset: -262 });
+    // Epic reward for conquering the watchtower summit!
+    addTowerSummitRoute(flowers, tx, !hasLeadBrazier, !hasTrailBrazier, claimGoldSlot(0.72));
     flowerLayoutId = 'tower_vault';
   } else if (groupId === 'ARCH_GAUNTLET') {
     const inverted = variantId === 'inverted';
@@ -488,365 +614,265 @@ export function buildNextIslandPlan(
     const ax = Math.round((safeStartX + safeEndX - archW) * 0.48);
     obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
 
-    const preKind: ObstacleKind = inverted ? 'brazier_pedestal' : 'brazier_low';
-    const postKind: ObstacleKind = inverted ? 'brazier_low' : 'brazier_pedestal';
+    const preKind: 'brazier_low' | 'brazier_pedestal' = inverted ? 'brazier_pedestal' : 'brazier_low';
+    const postKind: 'brazier_low' | 'brazier_pedestal' = inverted ? 'brazier_low' : 'brazier_pedestal';
     const preW = preKind === 'brazier_pedestal' ? pedW : lowW;
     const postW = postKind === 'brazier_pedestal' ? pedW : lowW;
 
     const bxPre = ax - MIN_STRUCTURE_CLEARANCE - preW;
     if (bxPre >= safeStartX) {
       obstacles.push({ kind: preKind, dx: bxPre, yOffset: 0 });
-      flowers.push({
-        type: 'violet',
-        dx: bxPre + preW * 0.5,
-        yOffset: preKind === 'brazier_pedestal' ? -236 : -158,
-      });
+      addBrazierVaultArc(flowers, bxPre, preKind, ['blue', 'violet', 'blue']);
     }
+
+    // Two crystal-clear routes: lower B-B-V-B + upper roof B-V-G-V-B (or B-B-V-B-B)
+    addArchwayDualRoutes(flowers, ax, claimGoldSlot(0.62));
+
     if (!twinRoute) {
       const bxPost = ax + archW + MIN_STRUCTURE_CLEARANCE;
       if (bxPost + postW <= safeEndX + 30) {
         obstacles.push({ kind: postKind, dx: bxPost, yOffset: 0 });
-        flowers.push({
-          type: 'blue',
-          dx: bxPost + postW * 0.5,
-          yOffset: postKind === 'brazier_pedestal' ? -236 : -160,
-        });
+        addBrazierVaultArc(flowers, bxPost, postKind, ['blue', 'violet', 'blue']);
       }
+    } else if (state.auraCooldown <= 0) {
+      auraPortals.push({ dx: Math.max(safeStartX + 40, ax - 130), yOffset: -108 });
+      spawnedAuraThisIsland = true;
     }
-
-    // Lower path cleanly through passable archway throat
-    for (let i = 0; i < 4; i++) {
-      flowers.push({ type: 'blue', dx: ax + 48 + i * 76, yOffset: -46 });
-    }
-    // Upper path curving over tiled archway roof
-    flowers.push({ type: 'blue', dx: ax + Math.round(archW * 0.16), yOffset: archRoofY - 26 });
-    flowers.push({ type: 'violet', dx: ax + Math.round(archW * 0.40), yOffset: archRoofY - 64 });
-    flowers.push({ type: 'violet', dx: ax + Math.round(archW * 0.64), yOffset: archRoofY - 64 });
-    flowers.push({ type: 'blue', dx: ax + Math.round(archW * 0.86), yOffset: archRoofY - 26 });
-    placeGold(ax + archW + 96, -124, true);
     flowerLayoutId = 'arch_dual';
   } else if (groupId === 'BRAZIER_RHYTHM') {
-    const seq: ObstacleKind[] =
+    const seq: Array<'brazier_low' | 'brazier_pedestal'> =
       variantId === 'ped_low_ped'
         ? ['brazier_pedestal', 'brazier_low', 'brazier_pedestal']
-        : variantId === 'duo_shift'
-          ? ['brazier_low', 'brazier_pedestal', 'brazier_low']
-          : ['brazier_low', 'brazier_pedestal', 'brazier_low'];
+        : ['brazier_low', 'brazier_pedestal', 'brazier_low'];
+    const placeAuraAhead = !spawnedAuraThisIsland && state.auraCooldown <= 0;
     const gapShift = variantId === 'duo_shift' ? 86 : 36;
-    let ox = safeStartX + (variantId === 'duo_shift' ? 50 : 32);
+    let ox = placeAuraAhead ? safeStartX + 190 : safeStartX + (variantId === 'duo_shift' ? 50 : 32);
+    if (placeAuraAhead) {
+      auraPortals.push({ dx: safeStartX + 48, yOffset: -108 });
+      spawnedAuraThisIsland = true;
+    }
+    const middleGoldIdx = 1;
     for (let i = 0; i < seq.length; i++) {
       const k = seq[i];
       const ow = k === 'brazier_pedestal' ? pedW : lowW;
       if (ox + ow > safeEndX + 20) break;
       obstacles.push({ kind: k, dx: ox, yOffset: 0 });
-      flowers.push({
-        type: 'violet',
-        dx: ox + ow * 0.5,
-        yOffset: k === 'brazier_pedestal' ? -238 : -156,
-      });
-      if (ox + ow + 112 < safeEndX) {
-        flowers.push({
-          type: 'blue',
-          dx: ox + ow + 112,
-          yOffset: i === seq.length - 1 ? -198 : -64,
-        });
-      }
+      const arcSeq: readonly FlowerType[] =
+        i === middleGoldIdx && claimGoldSlot(0.55)
+          ? ['violet', 'gold', 'violet']
+          : k === 'brazier_pedestal'
+            ? ['blue', 'violet', 'blue']
+            : ['blue', 'blue', 'blue'];
+      // Alternate clean blue hops and violet-capped vaults (with occasional gold middle peak!)
+      addBrazierVaultArc(
+        flowers,
+        ox,
+        k,
+        i === 0 ? ['blue', 'violet', 'blue'] : arcSeq,
+      );
       ox += ow + MIN_STRUCTURE_CLEARANCE + gapShift;
     }
     flowerLayoutId = 'high_low_alt';
   } else if (groupId === 'AURA_RUSH') {
-    const portalX = safeStartX + 40;
-    auraPortals.push({ dx: portalX, yOffset: -136 });
+    // Coherent shield rush: Diamond placed cleanly at natural jump height ahead of 1st brazier,
+    // ZERO flowers inside ANY flame hitbox so skipping the shield NEVER baits a death!
+    const portalX = safeStartX + 64;
+    auraPortals.push({ dx: portalX, yOffset: -110 });
     spawnedAuraThisIsland = true;
 
-    const seq: ObstacleKind[] =
+    const seq: Array<'brazier_low' | 'brazier_pedestal'> =
       variantId === 'inverted_rush'
         ? ['brazier_pedestal', 'brazier_low', 'brazier_pedestal']
         : ['brazier_low', 'brazier_pedestal', 'brazier_low', 'brazier_pedestal'];
-    const extraStep = variantId === 'dense_skim' ? 6 : 24;
-    let ox = portalX + 240;
-    let lastPlacedX = ox;
+    const extraStep = variantId === 'dense_skim' ? 28 : 42;
+    let ox = portalX + 260;
+    const rushGold = claimGoldSlot(0.8);
     for (let i = 0; i < seq.length; i++) {
       const k = seq[i];
       const ow = k === 'brazier_pedestal' ? pedW : lowW;
       if (ox + ow > safeEndX + 20) break;
       obstacles.push({ kind: k, dx: ox, yOffset: 0 });
-      const flameSkimY = k === 'brazier_pedestal' ? -136 : -64;
-      flowers.push({
-        type: i % 2 === 1 ? 'violet' : 'blue',
-        dx: ox + ow * 0.5,
-        yOffset: flameSkimY,
-      });
-      flowers.push({
-        type: 'blue',
-        dx: ox + ow * 0.5,
-        yOffset: k === 'brazier_pedestal' ? -238 : -168,
-      });
-      lastPlacedX = ox + ow;
+      const arcSeq: readonly FlowerType[] =
+        rushGold && i === Math.min(1, seq.length - 1)
+          ? ['violet', 'gold', 'violet']
+          : ['blue', 'violet', 'blue'];
+      addBrazierVaultArc(flowers, ox, k, arcSeq);
       ox += ow + MIN_STRUCTURE_CLEARANCE + extraStep;
     }
-    placeGold(Math.min(safeEndX - 18, lastPlacedX + 98), -138, true);
     flowerLayoutId = 'risk_reward_run';
   } else if (groupId === 'RECOMBINED_MIX') {
-    // Strictly pairs AT MOST 1 heavy solid (long_house OR watchtower) + 1 light passable archway!
     if (variantId === 'house_then_arch') {
       const hx = safeStartX + 40;
       obstacles.push({ kind: 'house_solid', dx: hx, yOffset: 0 });
-      for (let i = 0; i < 4; i++) {
-        const crest = Math.round(Math.sin((i / 3) * Math.PI) * 20);
-        flowers.push({
-          type: i === 1 || i === 2 ? 'violet' : 'blue',
-          dx: hx + 86 + i * 126,
-          yOffset: houseRoofY - 46 - crest,
-        });
-      }
+      addHouseRoofLine(flowers, hx, false, claimGoldSlot(0.55));
+
       const ax = hx + houseW + MIN_STRUCTURE_CLEARANCE;
       if (ax + archW < safeEndX) {
         obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
-        flowers.push({ type: 'blue', dx: ax + 78, yOffset: -46 });
-        flowers.push({ type: 'blue', dx: ax + archW - 78, yOffset: -46 });
-        flowers.push({ type: 'violet', dx: ax + archW * 0.5, yOffset: archRoofY - 56 });
+        addArchwayDualRoutes(flowers, ax, claimGoldSlot(0.45));
+
         const trailBx = ax + archW + MIN_STRUCTURE_CLEARANCE;
         if (trailBx + lowW <= safeEndX + 30) {
           obstacles.push({ kind: 'brazier_low', dx: trailBx, yOffset: 0 });
-          flowers.push({ type: 'violet', dx: trailBx + lowW * 0.5, yOffset: -162 });
-        } else {
-          placeGold(ax + archW + 96, -118, false);
+          addBrazierVaultArc(flowers, trailBx, 'brazier_low', ['blue', 'violet', 'blue']);
         }
       }
     } else if (variantId === 'arch_then_house') {
       const ax = safeStartX + 20;
       obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
-      flowers.push({ type: 'blue', dx: ax + 72, yOffset: -46 });
-      flowers.push({ type: 'blue', dx: ax + archW - 72, yOffset: -46 });
-      flowers.push({ type: 'violet', dx: ax + archW * 0.5, yOffset: archRoofY - 56 });
+      addArchwayDualRoutes(flowers, ax, false);
+
       const hx = ax + archW + MIN_STRUCTURE_CLEARANCE;
       if (hx + houseW < safeEndX) {
         obstacles.push({ kind: 'house_solid', dx: hx, yOffset: 0 });
-        for (let i = 0; i < 4; i++) {
-          flowers.push({
-            type: i === 1 || i === 2 ? 'violet' : 'blue',
-            dx: hx + 86 + i * 126,
-            yOffset: houseRoofY - 48,
-          });
-        }
+        addHouseRoofLine(flowers, hx, true, claimGoldSlot(0.6));
+
         const trailBx = hx + houseW + MIN_STRUCTURE_CLEARANCE;
         if (trailBx + pedW <= safeEndX + 30) {
           obstacles.push({ kind: 'brazier_pedestal', dx: trailBx, yOffset: 0 });
-          flowers.push({ type: 'blue', dx: trailBx + pedW * 0.5, yOffset: -236 });
+          addBrazierVaultArc(flowers, trailBx, 'brazier_pedestal', ['blue', 'violet', 'blue']);
         }
       }
     } else if (variantId === 'tower_then_arch') {
-      // Snug 1667px island: watchtower + archway + balanced reward trail
       const tx = safeStartX + 56;
       obstacles.push({ kind: 'watchtower_solid', dx: tx, yOffset: 0 });
-      flowers.push({ type: 'blue', dx: tx - 98, yOffset: -232 });
-      flowers.push({ type: 'violet', dx: tx + towerW * 0.5, yOffset: towerRoofY - 44 });
-      placeGold(tx + towerW + 84, towerRoofY - 38, true);
+      addTowerSummitRoute(flowers, tx, false, false, claimGoldSlot(0.7));
+
       const ax = tx + towerW + MIN_STRUCTURE_CLEARANCE + 24;
       if (ax + archW <= safeEndX + 30) {
         obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
-        flowers.push({ type: 'blue', dx: ax + 72, yOffset: -46 });
-        flowers.push({ type: 'blue', dx: ax + archW - 72, yOffset: -46 });
-        flowers.push({ type: 'violet', dx: ax + archW * 0.5, yOffset: archRoofY - 54 });
+        addArchwayDualRoutes(flowers, ax, false);
       }
     } else {
-      // arch_then_tower snugly on 1667px island
       const ax = safeStartX + 36;
       const tx = ax + archW + MIN_STRUCTURE_CLEARANCE + 24;
       obstacles.push({ kind: 'archway_passable', dx: ax, yOffset: 0 });
-      flowers.push({ type: 'blue', dx: ax + 72, yOffset: -46 });
-      flowers.push({ type: 'blue', dx: ax + archW - 72, yOffset: -46 });
-      flowers.push({ type: 'violet', dx: ax + archW * 0.5, yOffset: archRoofY - 54 });
+      addArchwayDualRoutes(flowers, ax, false);
+
       if (tx + towerW <= safeEndX + 30) {
         obstacles.push({ kind: 'watchtower_solid', dx: tx, yOffset: 0 });
-        flowers.push({ type: 'blue', dx: ax + archW + 128, yOffset: -242 });
-        flowers.push({ type: 'violet', dx: tx + towerW * 0.5, yOffset: towerRoofY - 46 });
-        placeGold(tx + towerW + 84, towerRoofY - 38, true);
+        addTowerSummitRoute(flowers, tx, false, true, claimGoldSlot(0.7));
       }
     }
     flowerLayoutId = 'risk_reward_run';
   } else if (groupId === 'BRIDGE_CROSSING' || groupId === 'RUIN_CHAIN_DUP') {
     if (midCount === 0) {
-      // Brisk 834px compact_hop strip straight onto a wooden_bridge!
       const bx = 356;
       obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
-      flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -160 });
-      flowers.push({ type: 'blue', dx: bx + lowW + 114, yOffset: -96 });
+      addBrazierVaultArc(flowers, bx, 'brazier_low', claimGoldSlot(0.35) ? ['blue', 'gold', 'blue'] : ['blue', 'violet', 'blue']);
       flowerLayoutId = 'bridge_lead';
     } else {
       const usePedestal = variantId === 'duo_beats' || variantId === 'dual_brazier_bridge';
       const bx = safeStartX + 64;
       obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
+      addBrazierVaultArc(flowers, bx, 'brazier_low', ['blue', 'violet', 'blue']);
 
       if (usePedestal && bx + lowW + MIN_STRUCTURE_CLEARANCE + pedW < safeEndX) {
         const bx2 = bx + lowW + MIN_STRUCTURE_CLEARANCE + 40;
         obstacles.push({ kind: 'brazier_pedestal', dx: bx2, yOffset: 0 });
-        flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -158 });
-        flowers.push({ type: 'blue', dx: bx + lowW + 120, yOffset: -64 });
-        flowers.push({ type: 'violet', dx: bx2 + pedW * 0.5, yOffset: -236 });
+        addBrazierVaultArc(
+          flowers,
+          bx2,
+          'brazier_pedestal',
+          claimGoldSlot(0.55) ? ['violet', 'gold', 'violet'] : ['blue', 'violet', 'blue'],
+        );
+
         const bx3 = bx2 + pedW + MIN_STRUCTURE_CLEARANCE + 30;
         if (bx3 + lowW <= safeEndX + 20) {
           obstacles.push({ kind: 'brazier_low', dx: bx3, yOffset: 0 });
-          flowers.push({ type: 'violet', dx: bx3 + lowW * 0.5, yOffset: -160 });
-        } else {
-          flowers.push({ type: 'blue', dx: bx2 + pedW + 110, yOffset: -74 });
-        }
-        flowerLayoutId = 'high_low_alt';
-      } else if (variantId === 'stagger_wave' || variantId === 'crest_bridge') {
-        flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -158 });
-        const bx2 = bx + lowW + MIN_STRUCTURE_CLEARANCE + 90;
-        if (bx2 + lowW <= safeEndX) {
-          obstacles.push({ kind: 'brazier_low', dx: bx2, yOffset: 0 });
-          flowers.push({ type: 'blue', dx: bx + lowW + 130, yOffset: -64 });
-          flowers.push({ type: 'violet', dx: bx2 + lowW * 0.5, yOffset: -162 });
-          flowers.push({ type: 'blue', dx: bx2 + lowW + 120, yOffset: -96 });
-        } else {
-          for (let i = 0; i < 6; i++) {
-            const fx = bx + lowW + 108 + i * 114;
-            if (fx > safeEndX) break;
-            const isHigh = i % 2 === 1;
-            flowers.push({
-              type: isHigh ? 'violet' : 'blue',
-              dx: fx,
-              yOffset: isHigh ? -194 : -64,
-            });
-          }
+          addBrazierVaultArc(flowers, bx3, 'brazier_low', ['blue', 'violet', 'blue']);
         }
         flowerLayoutId = 'high_low_alt';
       } else {
-        // Sweeping sinusoidal glide ribbon + paired low/pedestal accent
-        const bx2 = bx + lowW + MIN_STRUCTURE_CLEARANCE + 140;
-        if (bx2 + pedW <= safeEndX + 20) {
-          obstacles.push({ kind: 'brazier_pedestal', dx: bx2, yOffset: 0 });
-        }
-        let placedCap = false;
-        for (let i = 0; i < 7; i++) {
-          const fx = safeStartX + i * 116;
-          if (fx > safeEndX) break;
-          if (Math.abs(fx - (bx + lowW * 0.5)) < 80) {
-            if (!placedCap) {
-              placedCap = true;
-              flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -162 });
-            }
-            continue;
-          }
-          if (bx2 + pedW <= safeEndX + 20 && Math.abs(fx - (bx2 + pedW * 0.5)) < 85) {
-            flowers.push({ type: 'violet', dx: bx2 + pedW * 0.5, yOffset: -236 });
-            continue;
-          }
-          flowers.push({
-            type: i === 5 ? 'violet' : 'blue',
-            dx: fx,
-            yOffset: -84 - Math.round(Math.sin(i * 0.85) * 40),
-          });
+        const bx2 = bx + lowW + MIN_STRUCTURE_CLEARANCE + 120;
+        if (bx2 + lowW <= safeEndX) {
+          obstacles.push({ kind: 'brazier_low', dx: bx2, yOffset: 0 });
+          addBrazierVaultArc(
+            flowers,
+            bx2,
+            'brazier_low',
+            claimGoldSlot(0.42) ? ['blue', 'gold', 'blue'] : ['blue', 'violet', 'blue'],
+          );
+        } else {
+          addPatternWave(flowers, bx + lowW + 110, 4, 114, -92, 34, 0);
         }
         flowerLayoutId = 'sine_wave';
       }
     }
   } else {
-    // LONG_VOID_GLIDE launch runway escalating cleanly into void_long (410px)
+    // LONG_VOID_GLIDE launch runway escalating smoothly into void_long (410px)
     if (midCount === 0) {
       const bx = 340;
       obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
-      flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -160 });
-      flowers.push({ type: 'blue', dx: bx + lowW + 128, yOffset: -120 });
+      addBrazierVaultArc(flowers, bx, 'brazier_low', ['blue', 'violet', 'blue']);
     } else {
       const bx = safeStartX + 60;
       if (variantId === 'ped_launch' && bx + pedW + 260 < safeEndX) {
         obstacles.push({ kind: 'brazier_pedestal', dx: bx, yOffset: 0 });
-        flowers.push({ type: 'violet', dx: bx + pedW * 0.5, yOffset: -236 });
+        addBrazierVaultArc(flowers, bx, 'brazier_pedestal', ['blue', 'violet', 'blue']);
       } else if (bx + lowW + 260 < safeEndX) {
         obstacles.push({ kind: 'brazier_low', dx: bx, yOffset: 0 });
-        flowers.push({ type: 'violet', dx: bx + lowW * 0.5, yOffset: -160 });
+        addBrazierVaultArc(flowers, bx, 'brazier_low', ['blue', 'violet', 'blue']);
       }
       const bx2 = bx + 380;
       if (bx2 + lowW + 180 < safeEndX) {
         obstacles.push({ kind: 'brazier_low', dx: bx2, yOffset: 0 });
-        flowers.push({ type: 'violet', dx: bx2 + lowW * 0.5, yOffset: -164 });
+        addBrazierVaultArc(flowers, bx2, 'brazier_low', ['blue', 'violet', 'blue']);
       } else {
-        for (let i = 0; i < 4; i++) {
-          flowers.push({
-            type: i === 3 ? 'violet' : 'blue',
-            dx: safeStartX + 200 + i * 112,
-            yOffset: -64 - i * 24,
-          });
-        }
+        addPatternRamp(flowers, safeStartX + 260, safeEndX - 110, -76, -142, ['blue', 'blue', 'blue', 'violet']);
       }
     }
     flowerLayoutId = 'calm_stream';
   }
 
-  // Occasional bonus Diamond Aura Portal inside clear flight lanes (decoupled from tier!)
-  if (
-    !isFirst &&
-    !spawnedAuraThisIsland &&
-    state.auraCooldown <= 0 &&
-    rng() < 0.24
-  ) {
-    auraPortals.push({ dx: safeStartX + 48, yOffset: -195 });
-    spawnedAuraThisIsland = true;
-  }
-
+  // Steady, natural Diamond Aura cooldown (NO random mid-air portals above walls!)
   if (spawnedAuraThisIsland) {
-    state.auraCooldown = 3;
+    state.auraCooldown = 4;
   } else if (state.auraCooldown > 0) {
     state.auraCooldown--;
   }
 
-  // Gap & wooden_bridge flower choreography
+  // ---------------------------------------------------------------------------
+  // Gap & wooden_bridge flower choreography (joyful symmetric mixed-color arcs!)
+  // ---------------------------------------------------------------------------
   if (gapKindAfter === 'bridge') {
-    const count = isLongVoid ? 7 : 5;
-    const step = (gapWidthAfter - 68) / Math.max(1, count - 1);
-    flowers.push({ type: 'blue', dx: islandSolidLen - 78, yOffset: -96 });
-    for (let i = 0; i < count; i++) {
-      const ratio = i / Math.max(1, count - 1);
-      const midLift = Math.round(Math.sin(ratio * Math.PI) * (isLongVoid ? 92 : 34));
-      const isCenter = i === Math.floor(count / 2);
-      if (isLongVoid && isCenter) {
-        placeGold(islandSolidLen + 34 + Math.round(i * step), -62 - midLift, false);
-      } else {
-        flowers.push({
-          type: isCenter ? 'violet' : 'blue',
-          dx: islandSolidLen + 34 + Math.round(i * step),
-          yOffset: -54 - midLift,
-        });
+    if (isLongVoid) {
+      // Long wooden bridge: exhilarating symmetric arc across the entire span!
+      const seq: readonly FlowerType[] = claimGoldSlot(0.55)
+        ? ['blue', 'violet', 'gold', 'violet', 'blue']
+        : ['blue', 'blue', 'violet', 'blue', 'blue'];
+      addPatternArc(flowers, islandSolidLen + gapWidthAfter * 0.5, gapWidthAfter - 64, -56, -124, seq);
+      flowerLayoutId = 'long_void_gold';
+    } else {
+      // Default wooden bridge: satisfying escalating combo line guiding across the deck!
+      const seq: readonly FlowerType[] = ['blue', 'blue', 'violet', 'blue', 'blue'];
+      addPatternRow(flowers, islandSolidLen + 14, Math.round((gapWidthAfter - 28) / 4), -58, seq);
+      if (flowerLayoutId === 'calm_stream') {
+        flowerLayoutId = 'bridge_lead';
       }
     }
-    if (isLongVoid) {
-      flowerLayoutId = 'long_void_gold';
-    } else if (flowerLayoutId === 'calm_stream') {
-      flowerLayoutId = 'bridge_lead';
-    }
   } else if (isLongVoid) {
-    flowers.push({ type: 'blue', dx: islandSolidLen - 40, yOffset: -102 });
-    flowers.push({ type: 'blue', dx: islandSolidLen + 52, yOffset: -158 });
-    flowers.push({ type: 'violet', dx: islandSolidLen + Math.round(gapWidthAfter * 0.28), yOffset: -222 });
-    placeGold(islandSolidLen + Math.round(gapWidthAfter * 0.5), -262, true);
-    flowers.push({ type: 'violet', dx: islandSolidLen + Math.round(gapWidthAfter * 0.72), yOffset: -222 });
-    flowers.push({ type: 'blue', dx: islandSolidLen + gapWidthAfter - 52, yOffset: -158 });
-    flowers.push({ type: 'blue', dx: islandSolidLen + gapWidthAfter + 40, yOffset: -102 });
+    // Dramatic soaring open-void parabola: glorious Gold crown payoff when soaring the void!
+    const midX = islandSolidLen + Math.round(gapWidthAfter * 0.5);
+    const seq: readonly FlowerType[] = claimGoldSlot(0.75)
+      ? ['blue', 'violet', 'gold', 'violet', 'blue']
+      : ['blue', 'violet', 'violet', 'violet', 'blue'];
+    addPatternArc(flowers, midX, gapWidthAfter - 44, -108, -242, seq);
     flowerLayoutId = 'long_void_gold';
   } else {
+    // Short / Medium / Long open gap: classic crisp B-V-B jump arc (or rare B-G-B surprise!)
     const apexLift = gapWidthAfter >= GAP_LENGTHS.long ? -196 : gapWidthAfter >= GAP_LENGTHS.medium ? -168 : -144;
-    flowers.push({ type: 'blue', dx: islandSolidLen + 26, yOffset: Math.round(apexLift * 0.72) });
-    flowers.push({
-      type: 'violet',
-      dx: islandSolidLen + Math.round(gapWidthAfter * 0.5),
-      yOffset: apexLift,
-    });
-    flowers.push({
-      type: 'blue',
-      dx: islandSolidLen + gapWidthAfter - 26,
-      yOffset: Math.round(apexLift * 0.72),
-    });
+    const seq: readonly FlowerType[] =
+      gapWidthAfter >= GAP_LENGTHS.medium && claimGoldSlot(0.32)
+        ? ['blue', 'gold', 'blue']
+        : ['blue', 'violet', 'blue'];
+    addPatternArc(flowers, islandSolidLen + gapWidthAfter * 0.5, gapWidthAfter - 32, Math.round(apexLift * 0.68), apexLift, seq);
   }
 
   const safeFlowers = filterFlowersOffArrowLines(flowers, arrows);
   const totalVisualWeight = obstacles.reduce((acc, o) => acc + getObstacleVisualWeight(o.kind), 0);
   const hasHeavySolid = obstacles.some((o) => isSolidHeavyStructure(o.kind));
 
-  // Advance cooldowns & anti-repeat history
   if (!goldPlacedOnIsland && state.goldCooldown > 0) {
     state.goldCooldown--;
   }

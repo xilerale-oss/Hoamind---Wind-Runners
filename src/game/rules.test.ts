@@ -293,7 +293,7 @@ test('safe opening grace island has zero hazards, zero braziers, zero beams, and
   assert.ok(seenGroups.size >= 6, `expected varied chunk groups, saw ${seenGroups.size}`);
 });
 
-test('flower rarity weighting keeps Blue dominant, Violet moderate, and Gold very rare on high-risk windows', () => {
+test('flower rarity weighting balances Blue > Violet > Gold with exciting, visible Gold payoffs', () => {
   const dir = createDirectorState();
   let seed = 314159;
   const rng = () => {
@@ -305,6 +305,8 @@ test('flower rarity weighting keeps Blue dominant, Violet moderate, and Gold ver
   let gold = 0;
   for (let i = 0; i < 80; i++) {
     const plan = buildNextIslandPlan(dir, i * 4.5, rng);
+    const islandGolds = plan.flowers.filter((f) => f.type === 'gold').length;
+    assert.ok(islandGolds <= 1, `max 1 Gold lotus per island (got ${islandGolds} in ${plan.id})`);
     for (const f of plan.flowers) {
       if (f.type === 'blue') blue++;
       else if (f.type === 'violet') violet++;
@@ -312,10 +314,10 @@ test('flower rarity weighting keeps Blue dominant, Violet moderate, and Gold ver
     }
   }
   const total = blue + violet + gold;
-  assert.ok(blue > violet * 1.5, `expected Blue dominant over Violet (blue=${blue}, violet=${violet})`);
-  assert.ok(violet > gold * 4, `expected Violet much more common than Gold (violet=${violet}, gold=${gold})`);
-  assert.ok(gold / total < 0.03, `expected Gold < 3% of flowers (got ${(100 * gold / total).toFixed(2)}%)`);
-  assert.ok(gold >= 1, 'expected at least 1 rare Gold lotus across 80 islands');
+  assert.ok(blue > violet * 1.4, `expected Blue dominant over Violet (blue=${blue}, violet=${violet})`);
+  assert.ok(violet > gold * 3, `expected Violet more common than Gold (violet=${violet}, gold=${gold})`);
+  assert.ok(gold / total >= 0.025 && gold / total <= 0.09, `expected balanced visible Gold 2.5%-9% (got ${(100 * gold / total).toFixed(2)}%)`);
+  assert.ok(gold >= 20, `expected frequent rewarding Gold lotuses across 80 islands (got ${gold})`);
 });
 
 test('archway roof is strictly non-lethal and walkable while tower & braziers anchor flush to groundY', () => {
@@ -826,5 +828,50 @@ test('asset catalog, anti-stacking budgets, variant recombination, breather paci
   assert.equal(fixedEmpty.value.groupId, 'BREATHER_SANCTUARY');
   assert.ok(fixedEmpty.value.groundTiles.some((t) => !t.isBridgeDeck));
   assert.ok(fixedEmpty.value.flowers.length >= 6);
+});
+
+test('validator strictly rejects flowers on brazier flames even with preceding aura portal and validates diamond aura placement', () => {
+  const planWithAuraAndFlameFlower = {
+    id: 'AURA_FLAME_STRICT',
+    groupId: 'AURA_RUSH' as const,
+    variantId: 'dense_skim',
+    intensity: 'peak' as const,
+    totalVisualWeight: 4,
+    tier: 2 as const,
+    isSafeGrace: false,
+    gapKindAfter: 'bridge' as const,
+    gapWidthAfter: GROUND_ART.BRIDGE_DEFAULT_W,
+    flowerLayoutId: 'high_low_alt' as const,
+    groundTiles: [
+      { tileKind: 'ground_start_left_gap' as const, dx: 0, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+      { tileKind: 'ground_mid_ruins' as const, dx: GROUND_ART.HALF_W, w: GROUND_ART.FULL_W, isBridgeDeck: false },
+      { tileKind: 'ground_end_right_gap' as const, dx: GROUND_ART.HALF_W + GROUND_ART.FULL_W, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+      { tileKind: 'bridge' as const, dx: GROUND_ART.HALF_W * 2 + GROUND_ART.FULL_W, w: GROUND_ART.BRIDGE_DEFAULT_W, isBridgeDeck: true },
+    ],
+    obstacles: [
+      { kind: 'brazier_low' as const, dx: 760, yOffset: 0 },
+      { kind: 'brazier_pedestal' as const, dx: 1180, yOffset: 0 },
+    ],
+    flowers: [
+      { type: 'blue' as const, dx: 798, yOffset: -60 }, // inside low brazier flame -> MUST be removed even with auraPortal before it!
+      { type: 'violet' as const, dx: 1221, yOffset: -135 }, // inside pedestal flame -> MUST be removed even with auraPortal before it!
+      { type: 'blue' as const, dx: 798, yOffset: -154 }, // safe high vault apex above low brazier -> kept
+    ],
+    auraPortals: [
+      { dx: 120, yOffset: -108 }, // before MIN_LANDING_APRON -> rejected
+      { dx: 420, yOffset: -110 }, // clean natural jump lane -> kept
+      { dx: 1220, yOffset: -135 }, // overlapping pedestal brazier flame -> rejected
+    ],
+    arrows: [],
+    totalSpan: GROUND_ART.HALF_W * 2 + GROUND_ART.FULL_W + GROUND_ART.BRIDGE_DEFAULT_W,
+  };
+
+  const res = validateAndSanitizeIslandPlan(planWithAuraAndFlameFlower, false);
+  assert.equal(res.sanitized, true);
+  assert.equal(res.value.flowers.length, 1, `expected only safe apex flower, got ${JSON.stringify(res.value.flowers)}`);
+  assert.equal(res.value.flowers[0].yOffset, -154);
+  assert.equal(res.value.auraPortals.length, 1, `expected only clean aura portal, got ${JSON.stringify(res.value.auraPortals)}`);
+  assert.equal(res.value.auraPortals[0].dx, 420);
+  assert.equal(res.value.auraPortals[0].yOffset, -110);
 });
 

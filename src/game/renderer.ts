@@ -880,12 +880,13 @@ function drawPopups(ctx: CanvasRenderingContext2D, popups: ScorePopup[]): void {
     const t = Math.max(0, pop.life / pop.maxLife);
     ctx.globalAlpha = Math.min(1, t * 1.45);
     const fontSize = Math.round(18 * pop.scale);
-    ctx.font = `700 ${fontSize}px "Chakra Petch", monospace`;
+    ctx.font = `800 ${fontSize}px "Exo 2", system-ui, sans-serif`;
+    const label = pop.text.toUpperCase();
     ctx.strokeStyle = 'rgba(14, 18, 28, 0.9)';
     ctx.lineWidth = 4;
-    ctx.strokeText(pop.text, pop.x, pop.y);
+    ctx.strokeText(label, pop.x, pop.y);
     ctx.fillStyle = pop.color;
-    ctx.fillText(pop.text, pop.x, pop.y);
+    ctx.fillText(label, pop.x, pop.y);
   }
   ctx.restore();
 }

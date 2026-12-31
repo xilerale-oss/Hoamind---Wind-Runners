@@ -251,7 +251,7 @@ export function validateAndSanitizeIslandPlan(
     obstacles = kept;
   }
 
-  // 4. Flower reachability, obstacle-overlap rejection, unshielded flame safety, and anti-clumping
+  // 4. Flower reachability, ZERO lethal-hitbox overlap (NO exceptions!), and anti-clumping
   const obsGeos = obstacles.map((o) => ({
     plan: o,
     geo: buildObstacleGeometry(o.kind, o.dx, o.yOffset),
@@ -270,6 +270,8 @@ export function validateAndSanitizeIslandPlan(
     py >= r.y - margin &&
     py <= r.y + r.h + margin;
 
+  const solidMargin = Math.max(FLOWER_SOLID_MARGIN_PX, 24);
+  const flameMargin = 28;
   const cleanedFlowers: IslandFlowerPlan[] = [];
   let goldCount = 0;
 
@@ -288,21 +290,20 @@ export function validateAndSanitizeIslandPlan(
 
     const wy = WORLD.GROUND_Y + f.yOffset;
     const hitsSolid = obsGeos.some(({ geo }) =>
-      isPointInRectWithMargin(f.dx, wy, geo.hitbox, FLOWER_SOLID_MARGIN_PX),
+      isPointInRectWithMargin(f.dx, wy, geo.hitbox, solidMargin),
     );
     if (hitsSolid) {
       violations.push(`${plan.id}: flower at (${Math.round(f.dx)}, ${f.yOffset}) overlaps solid obstacle -> removed`);
       continue;
     }
 
-    const hitsUnshieldedFlame = obsGeos.some(({ plan: oPlan, geo }) => {
+    // STRICT: NEVER allow any flower inside or touching ANY brazier flame hitbox (even when an aura portal exists!)
+    const hitsFlame = obsGeos.some(({ geo }) => {
       if (!geo.flameHitbox) return false;
-      const hasPrecedingAura = plan.auraPortals.some((ap) => ap.dx < oPlan.dx);
-      if (hasPrecedingAura) return false;
-      return isPointInRectWithMargin(f.dx, wy, geo.flameHitbox, FLOWER_SOLID_MARGIN_PX * 0.7);
+      return isPointInRectWithMargin(f.dx, wy, geo.flameHitbox, flameMargin);
     });
-    if (hitsUnshieldedFlame) {
-      violations.push(`${plan.id}: flower at (${Math.round(f.dx)}, ${f.yOffset}) overlaps unshielded brazier flame -> removed`);
+    if (hitsFlame) {
+      violations.push(`${plan.id}: flower at (${Math.round(f.dx)}, ${f.yOffset}) overlaps brazier flame -> removed`);
       continue;
     }
 
@@ -333,6 +334,39 @@ export function validateAndSanitizeIslandPlan(
     cleanedFlowers.push(f);
   }
 
+  // 4b. Validate Diamond Aura Portals (max 1, natural jump band, outside all solid & flame hitboxes)
+  const cleanedPortals = [];
+  for (let i = 0; i < plan.auraPortals.length; i++) {
+    const ap = plan.auraPortals[i];
+    if (cleanedPortals.length >= 1) {
+      violations.push(`${plan.id}: duplicate aura portal removed`);
+      continue;
+    }
+    if (!Number.isFinite(ap.dx) || !Number.isFinite(ap.yOffset)) {
+      violations.push(`${plan.id}: non-finite aura portal removed`);
+      continue;
+    }
+    if (!isFirstIsland && ap.dx < MIN_LANDING_APRON) {
+      violations.push(`${plan.id}: aura portal too close to landing edge (${ap.dx}px) -> removed`);
+      continue;
+    }
+    const ay = WORLD.GROUND_Y + ap.yOffset;
+    const apHitsSolid = obsGeos.some(({ geo }) =>
+      isPointInRectWithMargin(ap.dx, ay, geo.hitbox, 28),
+    );
+    const apHitsFlame = obsGeos.some(
+      ({ geo }) => geo.flameHitbox && isPointInRectWithMargin(ap.dx, ay, geo.flameHitbox, 28),
+    );
+    if (apHitsSolid || apHitsFlame) {
+      violations.push(`${plan.id}: aura portal at (${Math.round(ap.dx)}, ${ap.yOffset}) overlaps hazard -> removed`);
+      continue;
+    }
+    cleanedPortals.push({
+      dx: ap.dx,
+      yOffset: Math.max(-220, Math.min(-76, ap.yOffset)),
+    });
+  }
+
   // 5. Filter any flower trapped on a scripted beam line
   flowers = filterFlowersOffArrowLines(cleanedFlowers, arrows);
 
@@ -341,8 +375,8 @@ export function validateAndSanitizeIslandPlan(
     violations.push(`${plan.id}: empty dead zone chunk -> injected breathing ribbon`);
     for (let i = 0; i < 4; i++) {
       flowers.push({
-        type: i === 2 ? 'violet' : 'blue',
-        dx: MIN_LANDING_APRON + 100 + i * 140,
+        type: 'blue',
+        dx: MIN_LANDING_APRON + 100 + i * 116,
         yOffset: -94 - Math.round(Math.sin(i * 0.9) * 30),
       });
     }
@@ -364,6 +398,7 @@ export function validateAndSanitizeIslandPlan(
       groundTiles,
       obstacles,
       flowers,
+      auraPortals: cleanedPortals,
       arrows,
       gapWidthAfter,
       totalSpan: effectiveSolidLen + gapWidthAfter,
