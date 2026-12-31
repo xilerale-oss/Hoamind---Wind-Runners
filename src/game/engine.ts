@@ -36,6 +36,7 @@ import {
   type ArrowRay,
   type ArrowWarning,
   type AuraPortal,
+  type ChunkIntensity,
   type DecorElement,
   type FailReason,
   type Flower,
@@ -129,6 +130,7 @@ export class WindRunnersEngine {
   private volleyCounter = 0;
   private groundSeed = 1;
   private beamSalvoTimer = 5.4;
+  private intensityZones: Array<{ endX: number; intensity: ChunkIntensity }> = [];
   private volleyCounts = new Map<number, number>();
   private playedVolleys = new Set<number>();
 
@@ -364,6 +366,7 @@ export class WindRunnersEngine {
     this.crashVignette = 0;
     this.director = createDirectorState();
     this.nextChunkX = 0;
+    this.intensityZones = [];
     // Suppress magic beams cleanly during opening ~5.2s grace window
     this.beamSalvoTimer = 5.2;
 
@@ -384,7 +387,7 @@ export class WindRunnersEngine {
   }
 
   /**
-   * Revive right at crash point by spending Dings (150 1st / 350 2nd, max 2 per run).
+   * Revive right at crash point by spending 500 DING (max 1 per run).
    * Restores exact distance, multiplier, streak, and collected flowers with ~1.45s invulnerability.
    */
   public reviveRun(): boolean {
@@ -502,6 +505,14 @@ export class WindRunnersEngine {
     }
   }
 
+  public openCharacterSelect(): void {
+    this.player.holding = false;
+    gameAudio.stopWind();
+    gameAudio.stopGameOverVictory();
+    this.resetWorldForMenu();
+    this.setPhase('select');
+  }
+
   public returnToMenu(): void {
     this.player.holding = false;
     gameAudio.stopWind();
@@ -607,18 +618,40 @@ export class WindRunnersEngine {
     }
   }
 
+  private getActiveChunkIntensity(): ChunkIntensity {
+    for (let i = 0; i < this.intensityZones.length; i++) {
+      const z = this.intensityZones[i];
+      if (z.endX >= this.player.x) {
+        return z.intensity;
+      }
+    }
+    return 'rise';
+  }
+
   private triggerBeamSalvo(): void {
+    const activeIntensity = this.getActiveChunkIntensity();
+    // Keep opening ~5.14s grace corridor strictly beam-free
+    if (activeIntensity === 'grace') {
+      this.beamSalvoTimer = 0.85;
+      return;
+    }
+
     const dist = computeDistanceMeters(this.elapsedSeconds);
     const tierInfo = getDifficultyTier(dist);
-    const maxCount = tierInfo.maxSalvoCount;
+    const effectiveMaxCount: 1 | 2 | 3 = tierInfo.maxSalvoCount;
 
-    // Pick salvo size weighted toward escalating excitement across tiers
     let count: 1 | 2 | 3 = 1;
     const roll = Math.random();
-    if (maxCount === 2) {
-      count = roll < 0.56 ? 2 : 1;
-    } else if (maxCount === 3) {
-      count = roll < 0.36 ? 3 : roll < 0.78 ? 2 : 1;
+    if (effectiveMaxCount === 3) {
+      if (roll < tierInfo.threeBeamChance) {
+        count = 3;
+      } else if (roll < tierInfo.threeBeamChance + tierInfo.twoBeamChance) {
+        count = 2;
+      }
+    } else if (effectiveMaxCount === 2) {
+      if (roll < tierInfo.twoBeamChance) {
+        count = 2;
+      }
     }
 
     const rawBeams = buildBeamSalvo(count, Math.random);
@@ -635,9 +668,9 @@ export class WindRunnersEngine {
     }
     gameAudio.playBeamChargeWarning(beams.length);
 
-    // Schedule next dynamic salvo strictly scaled by tier interval multiplier
-    const baseDelay = 3.9 + Math.random() * 2.2;
-    this.beamSalvoTimer = Math.max(2.1, baseDelay * tierInfo.beamIntervalMult);
+    // Step-by-step magic-beam crescendo strictly driven by distance tier (floor 1.90s for fair dodge windows)
+    const baseDelay = 3.9 + Math.random() * 1.2;
+    this.beamSalvoTimer = Math.max(1.9, baseDelay * tierInfo.beamIntervalMult);
   }
 
   private emitParticle(
@@ -744,6 +777,7 @@ export class WindRunnersEngine {
     }
 
     this.nextChunkX = originX + plan.totalSpan;
+    this.intensityZones.push({ endX: this.nextChunkX, intensity: plan.intensity });
   }
 
   private triggerFail(reason: FailReason): void {
@@ -828,7 +862,7 @@ export class WindRunnersEngine {
       return;
     }
 
-    if (this.phase === 'title') {
+    if (this.phase === 'title' || this.phase === 'select') {
       const menuSpeed = WORLD.SCROLL_SPEED * 0.40;
       this.scrollDist += menuSpeed * dt;
       this.player.runCycle += (menuSpeed * dt) / (WORLD.STRIDE_LENGTH_PX * 2);
@@ -964,6 +998,12 @@ export class WindRunnersEngine {
     this.elapsedSeconds += dt;
     this.scrollDist += dx;
     this.nextChunkX -= dx;
+    for (let i = this.intensityZones.length - 1; i >= 0; i--) {
+      this.intensityZones[i].endX -= dx;
+      if (this.intensityZones[i].endX < -240) {
+        this.intensityZones.splice(i, 1);
+      }
+    }
 
     // 1. Scroll & recycle ground segments
     for (let i = 0; i < this.segments.length; i++) {
@@ -1351,7 +1391,7 @@ export class WindRunnersEngine {
       shakeY,
       hitFlash: this.hitFlash,
       crashVignette: this.crashVignette,
-      showMenuDemo: this.phase === 'title',
+      showMenuDemo: this.phase === 'title' || this.phase === 'select',
     });
 
     ctx.restore();

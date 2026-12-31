@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CharacterSelectScreen } from './components/CharacterSelectScreen';
 import { CountdownOverlay } from './components/CountdownOverlay';
 import { GameOverModal } from './components/GameOverModal';
 import { Hud } from './components/Hud';
 import { MainMenu } from './components/MainMenu';
 import { PauseModal } from './components/PauseModal';
 import { RotateOverlay } from './components/RotateOverlay';
+import { RulesModal } from './components/RulesModal';
 import { gameAudio } from './game/audio';
 import { WindRunnersEngine } from './game/engine';
 import {
@@ -63,6 +65,7 @@ export default function App() {
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
   const [isLandscape, setIsLandscape] = useState<boolean>(() => isLandscapeViewport());
   const [assetProgress, setAssetProgress] = useState<number>(0);
+  const [rulesOpen, setRulesOpen] = useState<boolean>(false);
 
   useEffect(() => {
     return subscribeSpriteProgress((info) => {
@@ -152,10 +155,20 @@ export default function App() {
     gameAudio.playToggle(next === 'vn');
   }, [locale]);
 
+  const handleOpenSelect = useCallback(() => {
+    gameAudio.unlock();
+    gameAudio.playUiClick();
+    setRulesOpen(false);
+    setCountdown(null);
+    setSummary(null);
+    engineRef.current?.openCharacterSelect();
+  }, []);
+
   const handleLaunch = useCallback(async () => {
     (document.activeElement as HTMLElement | null)?.blur?.();
     gameAudio.unlock();
     gameAudio.playUiClick();
+    setRulesOpen(false);
     const res = await tryEnterFullscreenAndLandscape();
     setIsFullscreen(res.fullscreen);
     setIsLandscape(res.landscape);
@@ -286,7 +299,6 @@ export default function App() {
 
       {phase === 'title' && (
         <MainMenu
-          runner={runner}
           bestScore={bestScore}
           bestDistance={bestDistance}
           dingBank={dingBank}
@@ -294,11 +306,40 @@ export default function App() {
           isFullscreen={isFullscreen}
           locale={locale}
           assetProgress={assetProgress}
+          onToggleMusic={handleToggleMusic}
+          onToggleFullscreen={handleToggleFullscreen}
+          onToggleLocale={handleToggleLocale}
+          onOpenRules={() => {
+            gameAudio.unlock();
+            gameAudio.playPopupOpen();
+            setRulesOpen(true);
+          }}
+          onLaunch={handleOpenSelect}
+        />
+      )}
+
+      {phase === 'select' && (
+        <CharacterSelectScreen
+          runner={runner}
+          musicEnabled={musicEnabled}
+          isFullscreen={isFullscreen}
+          locale={locale}
           onSelectRunner={handleSelectRunner}
           onToggleMusic={handleToggleMusic}
           onToggleFullscreen={handleToggleFullscreen}
           onToggleLocale={handleToggleLocale}
-          onLaunch={handleLaunch}
+          onBack={handleMenu}
+          onPlay={handleLaunch}
+        />
+      )}
+
+      {rulesOpen && (
+        <RulesModal
+          locale={locale}
+          onClose={() => {
+            gameAudio.playPopupClose();
+            setRulesOpen(false);
+          }}
         />
       )}
 
@@ -308,6 +349,7 @@ export default function App() {
           musicEnabled={musicEnabled}
           isFullscreen={isFullscreen}
           locale={locale}
+          onToggleLocale={handleToggleLocale}
           onToggleMusic={handleToggleMusic}
           onToggleFullscreen={handleToggleFullscreen}
           onPause={handlePauseToggle}
@@ -326,9 +368,10 @@ export default function App() {
           onToggleLocale={handleToggleLocale}
           onResume={handlePauseToggle}
           onRestart={handleLaunch}
+          onCharacterSelect={handleOpenSelect}
           onToggleMusic={handleToggleMusic}
           onToggleFullscreen={handleToggleFullscreen}
-          onMenu={handleMenu}
+          onHome={handleMenu}
         />
       )}
 
@@ -341,7 +384,7 @@ export default function App() {
           onRevive={handleRevive}
           onFinalizeSummary={handleFinalizeSummary}
           onPlayAgain={handleLaunch}
-          onMenu={handleMenu}
+          onHome={handleMenu}
         />
       )}
 

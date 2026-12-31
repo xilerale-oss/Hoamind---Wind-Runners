@@ -12,7 +12,7 @@ interface GameOverModalProps {
   onRevive: () => void;
   onFinalizeSummary: () => void;
   onPlayAgain: () => void;
-  onMenu: () => void;
+  onHome: () => void;
 }
 
 export function GameOverModal({
@@ -23,7 +23,7 @@ export function GameOverModal({
   onRevive,
   onFinalizeSummary,
   onPlayAgain,
-  onMenu,
+  onHome,
 }: GameOverModalProps) {
   const t = TRANSLATIONS[locale].summary;
   const langAria = TRANSLATIONS[locale].langToggleAria;
@@ -32,7 +32,7 @@ export function GameOverModal({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#09111f]/82"
+      className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#080f1a]/84"
       role="dialog"
       aria-modal="true"
       aria-labelledby="summary-modal-title"
@@ -41,7 +41,7 @@ export function GameOverModal({
       <div className="stone-frame-gold chamfer-lg w-full max-w-lg max-h-[94vh] overflow-hidden">
         <div className="stone-inner chamfer-lg px-5 py-5 sm:px-7 sm:py-6 flex flex-col gap-5">
           {/* Header: Runner Portrait, Title, EN/VN Toggle */}
-          <div className="flex items-center justify-between gap-3 border-b border-[#f4c430]/25 pb-3.5">
+          <div className="flex items-center justify-between gap-3 border-b border-[#d6a336]/30 pb-3.5">
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="stone-frame-steel chamfer-sm shrink-0">
                 <div className="stone-inner chamfer-sm p-1.5 flex items-center justify-center bg-[#14233b]">
@@ -50,7 +50,7 @@ export function GameOverModal({
               </div>
               <h2
                 id="summary-modal-title"
-                className="title-carved text-2xl sm:text-3xl font-bold leading-tight truncate"
+                className="title-carved text-2xl sm:text-3xl font-extrabold leading-tight truncate"
               >
                 {isReviveMode ? t.reviveTitle : t.gameOverTitle}
               </h2>
@@ -63,46 +63,49 @@ export function GameOverModal({
               aria-label={langAria}
               data-testid="summary-lang-toggle"
             >
-              <Globe className="w-3.5 h-3.5 text-[#ffe07d]" aria-hidden="true" />
+              <Globe className="w-4 h-4 text-[#fff0b8]" aria-hidden="true" />
               <span>{locale.toUpperCase()}</span>
             </ChamferButton>
           </div>
 
-          {/* ONLY the 3 Essential Metrics: Distance, Flowers, Multiplier */}
+          {/* Essential Metrics: Distance (+Best), Flowers (DING total without symbol), Multiplier */}
           <div className="grid grid-cols-3 gap-2.5 sm:gap-3.5" data-testid="summary-metrics">
-            <div className="bg-[#0e1b2f] border border-[#2d6f89]/65 chamfer-sm px-3 py-3.5 flex flex-col items-center justify-center text-center gap-1">
-              <span className="font-ui text-[10px] sm:text-[11px] uppercase tracking-[0.12em] text-[#9fb8d1]">
+            <div className="bg-[#0f1928] border border-[#4a5568]/65 chamfer-sm px-2.5 py-3 flex flex-col items-center justify-center text-center gap-1">
+              <span className="font-ui text-[10px] font-bold uppercase tracking-[0.1em] text-[#a7c2d8]">
                 {t.distanceLabel}
               </span>
-              <span className="font-num font-bold text-2xl sm:text-3xl text-[#f4f1e6] leading-none">
+              <span className="font-num font-bold text-xl sm:text-2xl text-[#f4f1e6] leading-none">
                 {summary.distanceMeters.toLocaleString()}
-                <span className="text-sm font-semibold text-[#a6bfd6] ml-0.5">m</span>
+                <span className="text-xs font-semibold text-[#a6bfd6] ml-0.5">m</span>
+              </span>
+              <span className="font-num text-[10px] font-semibold text-[#9cb4c9] leading-none">
+                {t.bestLabel} {summary.bestDistance.toLocaleString()}m
               </span>
             </div>
 
-            <div className="bg-[#1b1230] border border-[#8a6be8]/65 chamfer-sm px-3 py-3.5 flex flex-col items-center justify-center text-center gap-1">
-              <span className="font-ui text-[10px] sm:text-[11px] uppercase tracking-[0.12em] text-[#c7b3ff]">
+            <div className="bg-[#1b1630] border border-[#8a6be8]/60 chamfer-sm px-2.5 py-3 flex flex-col items-center justify-center text-center gap-1">
+              <span className="font-ui text-[10px] font-bold uppercase tracking-[0.1em] text-[#d0bfff]">
                 {t.flowersLabel}
               </span>
-              <span className="font-num font-bold text-2xl sm:text-3xl text-[#ffe07d] leading-none">
+              <span className="font-num font-bold text-xl sm:text-2xl text-[#fff0b8] leading-none">
                 {summary.flowerScore.toLocaleString()}
               </span>
-              <span className="font-num text-[11px] text-[#b4a1e0] leading-none">
-                ({summary.totalFlowers})
+              <span className="font-num text-[10px] font-bold text-[#d6a336] leading-none">
+                {t.dingUnit} · ({summary.totalFlowers})
               </span>
             </div>
 
-            <div className="bg-[#21190c] border border-[#f4c430]/55 chamfer-sm px-3 py-3.5 flex flex-col items-center justify-center text-center gap-1">
-              <span className="font-ui text-[10px] sm:text-[11px] uppercase tracking-[0.12em] text-[#e9d59b]">
+            <div className="bg-[#211a0f] border border-[#d6a336]/60 chamfer-sm px-2.5 py-3 flex flex-col items-center justify-center text-center gap-1">
+              <span className="font-ui text-[10px] font-bold uppercase tracking-[0.1em] text-[#e9d59b]">
                 {t.multiplierLabel}
               </span>
-              <span className="font-num font-bold text-2xl sm:text-3xl text-[#fff2c2] leading-none">
+              <span className="font-num font-bold text-xl sm:text-2xl text-[#fff0b8] leading-none">
                 {multFormatted}×
               </span>
             </div>
           </div>
 
-          {/* ONLY 2 Primary Action Buttons */}
+          {/* Strictly 2 Primary Action Buttons */}
           {isReviveMode ? (
             <div className="grid grid-cols-2 gap-3" data-testid="summary-actions">
               <ChamferButton
@@ -143,9 +146,9 @@ export function GameOverModal({
                 <span>{t.restartBtn}</span>
               </ChamferButton>
 
-              <ChamferButton variant="steel" size="lg" onClick={onMenu} className="w-full">
+              <ChamferButton variant="steel" size="lg" onClick={onHome} className="w-full">
                 <Home className="w-4 h-4" aria-hidden="true" />
-                <span>{t.menuBtn}</span>
+                <span>{t.homeBtn}</span>
               </ChamferButton>
             </div>
           )}

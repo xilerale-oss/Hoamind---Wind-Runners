@@ -1,25 +1,26 @@
 @import "tailwindcss";
 
 :root {
-  --hoa-slate-deep: #132238;
-  --hoa-slate: #233258;
-  --hoa-steel: #1b4d72;
-  --hoa-teal: #2d6f89;
-  --hoa-gold: #f4c430;
-  --hoa-amber: #ffe07d;
-  --hoa-gold-dark: #a67314;
-  --ghost-plum: #2b1445;
-  --ghost-violet: #6d4aa8;
-  --lion-indigo: #3b2875;
-  --lion-lavender: #8a6be8;
-  --ink: #121722;
-  --stone-top: #e8cfa0;
-  --stone-mid: #c7a97a;
-  --stone-dark: #7d6243;
+  --hoa-bg-top: #17263b;
+  --hoa-bg-bottom: #0e1827;
+  --hoa-panel-top: #1c2f48;
+  --hoa-panel-bottom: #0f1928;
+  --hoa-panel-alt: #1e324d;
+  --hoa-border-stone: #4a5568;
+  --hoa-border-deep: #2a3441;
+  --hoa-border-gold: #d6a336;
+  --hoa-cta-gold-top: #f7c948;
+  --hoa-cta-gold-bottom: #d4941a;
+  --hoa-cta-slate: #1b2d45;
+  --hoa-gold-light: #fff0b8;
+  --hoa-gold-mid: #e5b84b;
+  --hoa-gold-deep: #8c5a14;
+  --hoa-ink-stroke: #1c140a;
+  --hoa-ink-shadow: #140e07;
 
-  --font-display: "Shippori Mincho", Georgia, serif;
-  --font-ui: "Space Grotesk", system-ui, sans-serif;
-  --font-num: "Chakra Petch", ui-monospace, monospace;
+  --font-display: "Cinzel", "Cormorant Garamond", Georgia, serif;
+  --font-ui: "Montserrat", "Inter", system-ui, sans-serif;
+  --font-num: "Montserrat", "Inter", system-ui, sans-serif;
 }
 
 * {
@@ -35,7 +36,7 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: var(--hoa-slate-deep);
+  background: linear-gradient(180deg, var(--hoa-bg-top) 0%, var(--hoa-bg-bottom) 100%);
   color: #f4f1e6;
   font-family: var(--font-ui);
   overscroll-behavior: none;
@@ -44,12 +45,23 @@ body,
   -webkit-user-select: none;
 }
 
+/* Vietnamese diacritic-safe line height & fallback serif */
+html[lang="vi"] .title-carved,
+html[lang="vi"] .title-carved-sub,
+html[lang="vi"] .font-display {
+  font-family: "Cormorant Garamond", "Cinzel", Georgia, serif;
+  line-height: 1.24;
+}
+
 .font-display {
   font-family: var(--font-display);
+  text-transform: uppercase;
+  line-height: 1.18;
 }
 
 .font-ui {
   font-family: var(--font-ui);
+  letter-spacing: 0.08em;
 }
 
 .font-num {
@@ -57,111 +69,122 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* Carved gold serif title */
+/* Imperial engraved beveled gold serif title */
 .title-carved {
   font-family: var(--font-display);
-  color: var(--hoa-amber);
-  text-shadow:
-    0 2px 0 #5b3b09,
-    0 4px 0 #261907,
-    0 8px 24px rgba(10, 14, 24, 0.72);
-  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  letter-spacing: 0.06em;
+  background: linear-gradient(180deg, #fff0b8 0%, #e5b84b 52%, #8c5a14 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 1px #1c140a;
+  filter: drop-shadow(0 3px 0 #140e07) drop-shadow(0 6px 14px rgba(10, 14, 24, 0.72));
 }
 
 .title-carved-sub {
   font-family: var(--font-display);
-  color: #f5e6c4;
+  text-transform: uppercase;
+  line-height: 1.2;
+  color: #fff0b8;
   text-shadow:
-    0 2px 0 #1b2438,
+    0 2px 0 #140e07,
     0 4px 12px rgba(10, 14, 24, 0.85);
-  letter-spacing: 0.22em;
+  letter-spacing: 0.18em;
 }
 
-/* 45-degree chamfered octagonal geometry (zero soft bubbles) */
+/* 45-degree chamfered octagonal geometry (8–12px corners) */
 .chamfer-lg {
   clip-path: polygon(
-    18px 0%,
-    calc(100% - 18px) 0%,
-    100% 18px,
-    100% calc(100% - 18px),
-    calc(100% - 18px) 100%,
-    18px 100%,
-    0% calc(100% - 18px),
-    0% 18px
+    12px 0%,
+    calc(100% - 12px) 0%,
+    100% 12px,
+    100% calc(100% - 12px),
+    calc(100% - 12px) 100%,
+    12px 100%,
+    0% calc(100% - 12px),
+    0% 12px
   );
 }
 
 .chamfer-md {
   clip-path: polygon(
-    11px 0%,
-    calc(100% - 11px) 0%,
-    100% 11px,
-    100% calc(100% - 11px),
-    calc(100% - 11px) 100%,
-    11px 100%,
-    0% calc(100% - 11px),
-    0% 11px
+    10px 0%,
+    calc(100% - 10px) 0%,
+    100% 10px,
+    100% calc(100% - 10px),
+    calc(100% - 10px) 100%,
+    10px 100%,
+    0% calc(100% - 10px),
+    0% 10px
   );
 }
 
 .chamfer-sm {
   clip-path: polygon(
-    7px 0%,
-    calc(100% - 7px) 0%,
-    100% 7px,
-    100% calc(100% - 7px),
-    calc(100% - 7px) 100%,
-    7px 100%,
-    0% calc(100% - 7px),
-    0% 7px
+    8px 0%,
+    calc(100% - 8px) 0%,
+    100% 8px,
+    100% calc(100% - 8px),
+    calc(100% - 8px) 100%,
+    8px 100%,
+    0% calc(100% - 8px),
+    0% 8px
   );
 }
 
-/* Double-bevel stone/gold/violet plaque frames */
+/* Charte Commune HOAMIND double-bevel frames */
 .stone-frame-gold {
   position: relative;
-  background: linear-gradient(135deg, #ffe07d 0%, #f4c430 45%, #a67314 100%);
+  background: linear-gradient(135deg, #fff0b8 0%, #d6a336 48%, #8c5a14 100%);
   padding: 2px;
   box-shadow:
     0 12px 32px rgba(8, 12, 22, 0.72),
-    0 0 0 1px rgba(18, 23, 34, 0.85);
+    0 0 0 1px rgba(20, 14, 7, 0.85);
 }
 
 .stone-frame-gold > .stone-inner {
-  background: linear-gradient(180deg, rgba(35, 50, 88, 0.96) 0%, rgba(19, 34, 56, 0.98) 100%);
-  box-shadow: inset 0 1px 0 rgba(255, 224, 125, 0.25), inset 0 -2px 10px rgba(8, 12, 22, 0.65);
+  background: linear-gradient(180deg, #1c2f48 0%, #0f1928 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 184, 0.24),
+    inset 0 -2px 10px rgba(8, 12, 22, 0.65);
 }
 
 .stone-frame-steel {
   position: relative;
-  background: linear-gradient(135deg, #6fa3c2 0%, #2d6f89 50%, #132238 100%);
+  background: linear-gradient(135deg, #4a5568 0%, #2a3441 100%);
   padding: 2px;
 }
 
 .stone-frame-steel > .stone-inner {
-  background: linear-gradient(180deg, rgba(27, 77, 114, 0.92) 0%, rgba(19, 34, 56, 0.96) 100%);
-  box-shadow: inset 0 1px 0 rgba(190, 228, 250, 0.22), inset 0 -2px 6px rgba(8, 12, 22, 0.55);
+  background: linear-gradient(180deg, #1e324d 0%, #0f1928 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(226, 236, 248, 0.14),
+    inset 0 -2px 6px rgba(8, 12, 22, 0.55);
 }
 
 .stone-frame-violet {
   position: relative;
-  background: linear-gradient(135deg, #b89dff 0%, #6d4aa8 50%, #2b1445 100%);
+  background: linear-gradient(135deg, #b89dff 0%, #6d4aa8 50%, #2a3441 100%);
   padding: 2px;
 }
 
 .stone-frame-violet > .stone-inner {
-  background: linear-gradient(180deg, rgba(59, 40, 117, 0.94) 0%, rgba(43, 20, 69, 0.98) 100%);
-  box-shadow: inset 0 1px 0 rgba(200, 175, 255, 0.25), inset 0 -2px 6px rgba(10, 6, 20, 0.6);
+  background: linear-gradient(180deg, #2d234d 0%, #16142c 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(200, 175, 255, 0.25),
+    inset 0 -2px 6px rgba(10, 6, 20, 0.6);
 }
 
-/* Tactile chamfered buttons */
+/* Tactile chamfered buttons (2px press feedback on :active) */
 .btn-hoa {
-  transition: transform 90ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
+  transition: transform 80ms cubic-bezier(0.16, 1, 0.3, 1), filter 120ms ease;
   cursor: pointer;
 }
 
 .btn-hoa:hover {
-  filter: brightness(1.08);
+  filter: brightness(1.07);
 }
 
 .btn-hoa:active {
@@ -170,7 +193,7 @@ body,
 }
 
 .btn-hoa:focus-visible {
-  outline: 2px solid var(--hoa-amber);
+  outline: 2px solid #fff0b8;
   outline-offset: 2px;
 }
 
@@ -183,7 +206,7 @@ body,
 }
 
 .hud-text-shadow {
-  text-shadow: 0 2px 0 rgba(12, 18, 30, 0.9), 0 4px 10px rgba(12, 18, 30, 0.65);
+  text-shadow: 0 2px 0 rgba(12, 18, 30, 0.92), 0 4px 10px rgba(12, 18, 30, 0.72);
 }
 
 @keyframes warningPulse {

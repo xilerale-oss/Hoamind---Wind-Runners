@@ -1,4 +1,14 @@
-import { Globe, Home, Maximize2, Minimize2, Play, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import {
+  Globe,
+  Home,
+  Maximize2,
+  Minimize2,
+  Play,
+  RotateCcw,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { TRANSLATIONS } from '../game/i18n';
 import type { Locale } from '../game/types';
 import { ChamferButton } from './ChamferButton';
@@ -10,9 +20,10 @@ interface PauseModalProps {
   onToggleLocale: () => void;
   onResume: () => void;
   onRestart: () => void;
+  onCharacterSelect: () => void;
   onToggleMusic: () => void;
   onToggleFullscreen: () => void;
-  onMenu: () => void;
+  onHome: () => void;
 }
 
 export function PauseModal({
@@ -22,24 +33,26 @@ export function PauseModal({
   onToggleLocale,
   onResume,
   onRestart,
+  onCharacterSelect,
   onToggleMusic,
   onToggleFullscreen,
-  onMenu,
+  onHome,
 }: PauseModalProps) {
   const t = TRANSLATIONS[locale].pause;
   const langAria = TRANSLATIONS[locale].langToggleAria;
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#0b1322]/75"
+      className="fixed inset-0 z-30 flex items-center justify-center p-4 bg-[#080f1a]/78"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pause-title"
+      data-testid="pause-modal"
     >
-      <div className="stone-frame-gold chamfer-lg w-full max-w-sm max-h-[94vh] overflow-hidden">
-        <div className="stone-inner chamfer-lg px-6 py-5 flex flex-col items-center gap-4">
+      <div className="stone-frame-gold chamfer-lg w-full max-w-md max-h-[94vh] overflow-hidden">
+        <div className="stone-inner chamfer-lg px-5 py-5 flex flex-col items-center gap-3.5">
           <div className="w-full flex items-center justify-between gap-3">
-            <h2 id="pause-title" className="title-carved text-2xl sm:text-3xl font-bold">
+            <h2 id="pause-title" className="title-carved text-2xl sm:text-3xl font-extrabold">
               {t.title}
             </h2>
             <ChamferButton
@@ -49,33 +62,56 @@ export function PauseModal({
               aria-label={langAria}
               data-testid="pause-lang-toggle"
             >
-              <Globe className="w-3.5 h-3.5 text-[#ffe07d]" aria-hidden="true" />
+              <Globe className="w-4 h-4 text-[#fff0b8]" aria-hidden="true" />
               <span>{locale === 'en' ? 'EN / VN' : 'VN / EN'}</span>
             </ChamferButton>
           </div>
 
           <div className="w-full flex flex-col gap-2.5">
             <ChamferButton variant="gold" size="lg" onClick={onResume} className="w-full">
-              <Play className="w-4 h-4 fill-[#1b1507]" aria-hidden="true" />
+              <Play className="w-4 h-4 fill-[#1c140a]" aria-hidden="true" />
               <span>{t.resume}</span>
             </ChamferButton>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <ChamferButton variant="steel" size="md" onClick={onRestart} className="w-full">
-                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+            <div className="grid grid-cols-3 gap-2">
+              <ChamferButton
+                variant="steel"
+                size="sm"
+                onClick={onRestart}
+                className="w-full"
+                data-testid="pause-restart-btn"
+              >
+                <RotateCcw className="w-4 h-4 text-[#fff0b8]" aria-hidden="true" />
                 <span>{t.restart}</span>
               </ChamferButton>
 
-              <ChamferButton variant="steel" size="md" onClick={onMenu} className="w-full">
-                <Home className="w-4 h-4" aria-hidden="true" />
-                <span>{t.menu}</span>
+              <ChamferButton
+                variant="steel"
+                size="sm"
+                onClick={onCharacterSelect}
+                className="w-full"
+                data-testid="pause-character-btn"
+              >
+                <Users className="w-4 h-4 text-[#fff0b8]" aria-hidden="true" />
+                <span>{t.character}</span>
+              </ChamferButton>
+
+              <ChamferButton
+                variant="steel"
+                size="sm"
+                onClick={onHome}
+                className="w-full"
+                data-testid="pause-home-btn"
+              >
+                <Home className="w-4 h-4 text-[#fff0b8]" aria-hidden="true" />
+                <span>{t.home}</span>
               </ChamferButton>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <ChamferButton variant="steel" size="md" onClick={onToggleMusic} className="w-full">
+            <div className="grid grid-cols-2 gap-2">
+              <ChamferButton variant="steel" size="sm" onClick={onToggleMusic} className="w-full">
                 {musicEnabled ? (
-                  <Volume2 className="w-4 h-4 text-[#ffe07d]" aria-hidden="true" />
+                  <Volume2 className="w-4 h-4 text-[#fff0b8]" aria-hidden="true" />
                 ) : (
                   <VolumeX className="w-4 h-4 text-[#9cb4c9]" aria-hidden="true" />
                 )}
@@ -84,14 +120,14 @@ export function PauseModal({
 
               <ChamferButton
                 variant="steel"
-                size="md"
+                size="sm"
                 onClick={onToggleFullscreen}
                 className="w-full"
               >
                 {isFullscreen ? (
-                  <Minimize2 className="w-4 h-4 text-[#ffe07d]" aria-hidden="true" />
+                  <Minimize2 className="w-4 h-4 text-[#fff0b8]" aria-hidden="true" />
                 ) : (
-                  <Maximize2 className="w-4 h-4 text-[#ffe07d]" aria-hidden="true" />
+                  <Maximize2 className="w-4 h-4 text-[#fff0b8]" aria-hidden="true" />
                 )}
                 <span>{isFullscreen ? t.exitFullscreen : t.fullscreen}</span>
               </ChamferButton>

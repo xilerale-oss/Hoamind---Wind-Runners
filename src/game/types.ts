@@ -1,6 +1,6 @@
 export type RunnerId = 'pampi' | 'jonsi';
 export type Locale = 'en' | 'vn';
-export type GamePhase = 'title' | 'countdown' | 'playing' | 'paused' | 'revive' | 'gameover';
+export type GamePhase = 'title' | 'select' | 'countdown' | 'playing' | 'paused' | 'revive' | 'gameover';
 export type FlowerType = 'blue' | 'violet' | 'gold';
 export type GapSize = 'short' | 'medium' | 'long' | 'void_long';
 export type RuinStyle = 'low_merlon' | 'stepped_ruin' | 'broken_edge';
@@ -33,8 +33,11 @@ export type ObstacleKind =
   | 'archway_passable'
   | 'spiked_gate';
 
+export type ChunkIntensity = 'grace' | 'calm' | 'rise' | 'peak';
+
 export type ChunkGroupId =
   | 'GATE_WARMUP'
+  | 'BREATHER_SANCTUARY'
   | 'RUIN_CHAIN_DUP'
   | 'BRIDGE_CROSSING'
   | 'LONG_VOID_GLIDE'
@@ -73,24 +76,64 @@ export interface DifficultyTierInfo {
   label: string;
   minDistance: number;
   maxSalvoCount: 1 | 2 | 3;
+  twoBeamChance: number;
+  threeBeamChance: number;
   beamIntervalMult: number;
   longVoidChance: number;
 }
 
 export const DIFFICULTY_TIERS: readonly DifficultyTierInfo[] = [
-  { tier: 1, label: 'Dawn', minDistance: 0, maxSalvoCount: 1, beamIntervalMult: 1.0, longVoidChance: 0.0 },
-  { tier: 2, label: 'Breeze', minDistance: 150, maxSalvoCount: 2, beamIntervalMult: 0.85, longVoidChance: 0.25 },
-  { tier: 3, label: 'Gale', minDistance: 380, maxSalvoCount: 2, beamIntervalMult: 0.72, longVoidChance: 0.42 },
-  { tier: 4, label: 'Tempest', minDistance: 700, maxSalvoCount: 3, beamIntervalMult: 0.60, longVoidChance: 0.52 },
+  {
+    tier: 1,
+    label: 'Dawn',
+    minDistance: 0,
+    maxSalvoCount: 1,
+    twoBeamChance: 0.0,
+    threeBeamChance: 0.0,
+    beamIntervalMult: 1.0,
+    longVoidChance: 0.30,
+  },
+  {
+    tier: 2,
+    label: 'Breeze',
+    minDistance: 110,
+    maxSalvoCount: 2,
+    twoBeamChance: 0.45,
+    threeBeamChance: 0.0,
+    beamIntervalMult: 0.80,
+    longVoidChance: 0.30,
+  },
+  {
+    tier: 3,
+    label: 'Gale',
+    minDistance: 250,
+    maxSalvoCount: 2,
+    twoBeamChance: 0.78,
+    threeBeamChance: 0.0,
+    beamIntervalMult: 0.64,
+    longVoidChance: 0.30,
+  },
+  {
+    tier: 4,
+    label: 'Tempest',
+    minDistance: 450,
+    maxSalvoCount: 3,
+    twoBeamChance: 0.46,
+    threeBeamChance: 0.42,
+    beamIntervalMult: 0.50,
+    longVoidChance: 0.30,
+  },
 ] as const;
 
-/** Exact paths to all 13 active uploaded image assets (relative for GitHub Pages subpath compatibility) */
+/** Exact paths to all active uploaded image assets (relative for platform/GitHub Pages subpath compatibility) */
 export const ASSET_PATHS = {
   bg: './assets/aistudio/bg_mountain_valley_sunrise_16-9_8b348e0b.png',
+  cover: './assets/aistudio/hoamind-wind-runners-cover_ca200dea.png',
+  icon: './assets/aistudio/hoamind-wind-runners-icon_fd89e8d0.png',
   flowers: './assets/aistudio/hoamind_flowers_gold-violet-blue_acd35efe.png',
-  pampiRun: './assets/aistudio/pampi_img1_run_L-R_delta-folded_b0de0155.png',
+  pampiRun: './assets/aistudio/pampi_img1_run_init-mid_delta-folded_c67a6602.png',
   pampiAir: './assets/aistudio/pampi_img2_fly-up_glide-down_fail-broken_954e40f3.png',
-  jonsiRun: './assets/aistudio/jonsi_img1_run_L-R_delta-folded_4e5e0741.png',
+  jonsiRun: './assets/aistudio/jonsi_img1_run_init-mid_delta-folded_003163c1.png',
   jonsiAir: './assets/aistudio/jonsi_img2_fly-up_glide-down_fail-broken_387adf9a.png',
   ground_start_gate: './assets/aistudio/ground_start_gate_04835e1a.png',
   ground_mid_ruins: './assets/aistudio/ground_mid_ruins_e287c1b5.png',
@@ -164,13 +207,13 @@ export const MAP_CROPS = {
     scale: 0.44,
     renderedW: Math.round(1272 * 0.44), // 560
     renderedH: Math.round(356 * 0.44), // 157
-    // Walkable tiled roof crest Y offset from GROUND_Y (source ridge y=350, base y=673)
-    rooftopWalkOffsetY: -Math.round((673 - 350) * 0.44), // -142px
-    rooftopInsetX: 34,
-    // Impassable solid body inset strictly inside overhanging eaves and below roof deck
-    wallOffsetX: 46,
-    wallW: 468,
-    wallTopOffsetFromTop: 46,
+    // Walkable tiled roof crest Y offset from GROUND_Y (source ridge y=354, base y=673)
+    rooftopWalkOffsetY: -Math.round((673 - 354) * 0.44), // -140px
+    rooftopInsetX: 36,
+    // Impassable solid body inset strictly to masonry walls (0.075..0.925 of width, below roof eaves)
+    wallOffsetX: 44,
+    wallW: 472,
+    wallTopOffsetFromTop: 54,
   },
   bridge: {
     sx: 846,
@@ -206,15 +249,15 @@ export const SPRITE_CROPS = {
     blue: { sx: 902, sy: 80, sw: 389, sh: 580, anchorX: 0.5 },
   },
   pampi: {
-    run0: { sx: 97, sy: 75, sw: 482, sh: 613, anchorX: 0.587 },
-    run1: { sx: 725, sy: 74, sw: 462, sh: 614, anchorX: 0.602 },
+    run0: { sx: 97, sy: 75, sw: 482, sh: 613, anchorX: 0.559 },
+    run1: { sx: 724, sy: 75, sw: 463, sh: 614, anchorX: 0.572 },
     flyUp: { sx: 32, sy: 130, sw: 407, sh: 495, anchorX: 0.54 },
     glideDown: { sx: 459, sy: 152, sw: 442, sh: 452, anchorX: 0.52 },
     failBroken: { sx: 927, sy: 172, sw: 366, sh: 488, anchorX: 0.5 },
   },
   jonsi: {
-    run0: { sx: 96, sy: 91, sw: 485, sh: 596, anchorX: 0.597 },
-    run1: { sx: 724, sy: 91, sw: 523, sh: 597, anchorX: 0.540 },
+    run0: { sx: 96, sy: 92, sw: 484, sh: 595, anchorX: 0.577 },
+    run1: { sx: 724, sy: 91, sw: 484, sh: 598, anchorX: 0.565 },
     flyUp: { sx: 29, sy: 125, sw: 424, sh: 495, anchorX: 0.54 },
     glideDown: { sx: 455, sy: 175, sw: 462, sh: 427, anchorX: 0.52 },
     failBroken: { sx: 940, sy: 186, sw: 357, sh: 474, anchorX: 0.5 },
@@ -239,8 +282,8 @@ export const GAP_LENGTHS: Record<GapSize, number> = {
 };
 
 export const REVIVE_CONFIG = {
-  COSTS: [150, 350] as const,
-  MAX_REVIVES: 2,
+  COSTS: [500] as const,
+  MAX_REVIVES: 1,
   INVULN_DURATION: 1.45,
   WELCOME_DING_BANK: 200,
 } as const;

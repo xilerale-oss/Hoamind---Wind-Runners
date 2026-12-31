@@ -48,11 +48,11 @@ export function getDifficultyTier(distanceMeters: number): DifficultyTierInfo {
 
 /** Forgiving player hitbox inset cleanly inside character torso */
 export function getPlayerHitbox(player: PlayerState): Rect {
-  const w = 34;
-  const h = 60;
+  const w = 32;
+  const h = 58;
   return {
     x: player.x - w / 2,
-    y: player.y - h - 4,
+    y: player.y - h - 5,
     w,
     h,
   };
@@ -60,13 +60,13 @@ export function getPlayerHitbox(player: PlayerState): Rect {
 
 /** Thin luminous angled magic beam collision box centered on beam core tip */
 export function getArrowRayHitbox(ray: ArrowRay): Rect {
-  const len = Math.max(28, ray.length * 0.45);
+  const len = Math.max(28, ray.length * 0.46);
   const dy = Math.sin(ray.angle) * len;
   return {
     x: ray.x + 2,
-    y: ray.y + Math.min(0, dy) - 6,
+    y: ray.y + Math.min(0, dy) - 5,
     w: len,
-    h: 12 + Math.abs(dy) * 0.4,
+    h: 10 + Math.abs(dy) * 0.38,
   };
 }
 
@@ -379,23 +379,23 @@ export function buildObstacleGeometry(
     const w = MAP_CROPS.low_brazier.renderedW;
     const h = MAP_CROPS.low_brazier.renderedH;
     const y = baseY - h;
-    // Measured alpha split: upper 0.00..0.46 is pure flame (aura-shieldable), lower 0.50..0.98 is solid stone bowl (always lethal!)
+    // Measured alpha split: upper 0.00..0.46 is animated flame (aura-shieldable), lower 0.49..0.96 is solid stone bowl (always lethal!)
     return {
       x,
       y,
       w,
       h,
       hitbox: {
-        x: x + Math.round(w * 0.14),
-        y: y + Math.round(h * 0.50),
-        w: Math.round(w * 0.72),
-        h: Math.round(h * 0.48),
+        x: x + Math.round(w * 0.12),
+        y: y + Math.round(h * 0.49),
+        w: Math.round(w * 0.76),
+        h: Math.round(h * 0.47),
       },
       flameHitbox: {
-        x: x + Math.round(w * 0.24),
-        y: y + Math.round(h * 0.08),
-        w: Math.round(w * 0.52),
-        h: Math.round(h * 0.42),
+        x: x + Math.round(w * 0.30),
+        y: y + Math.round(h * 0.10),
+        w: Math.round(w * 0.40),
+        h: Math.round(h * 0.38),
       },
       solidForArrows: true,
       mountHeight: 0,
@@ -406,23 +406,23 @@ export function buildObstacleGeometry(
     const w = MAP_CROPS.pedestal_brazier.renderedW;
     const h = MAP_CROPS.pedestal_brazier.renderedH;
     const y = WORLD.GROUND_Y - h;
-    // Measured alpha split: upper 0.00..0.24 is pure flame (aura-shieldable), lower 0.26..0.98 is solid stone pedestal (always lethal!)
+    // Measured alpha split: upper 0.00..0.23 is animated flame (aura-shieldable), lower 0.25..0.98 is solid stone pedestal (always lethal!)
     return {
       x,
       y,
       w,
       h,
       hitbox: {
-        x: x + Math.round(w * 0.22),
-        y: y + Math.round(h * 0.26),
-        w: Math.round(w * 0.56),
-        h: Math.round(h * 0.72),
+        x: x + Math.round(w * 0.24),
+        y: y + Math.round(h * 0.25),
+        w: Math.round(w * 0.52),
+        h: Math.round(h * 0.73),
       },
       flameHitbox: {
-        x: x + Math.round(w * 0.24),
-        y: y + Math.round(h * 0.04),
-        w: Math.round(w * 0.52),
-        h: Math.round(h * 0.22),
+        x: x + Math.round(w * 0.31),
+        y: y + Math.round(h * 0.05),
+        w: Math.round(w * 0.38),
+        h: Math.round(h * 0.19),
       },
       solidForArrows: true,
       mountHeight: mountHeight || 0,
@@ -508,10 +508,10 @@ export function buildObstacleGeometry(
     w,
     h,
     hitbox: {
-      x: x + Math.round(w * 0.18),
-      y: y + Math.round(h * 0.22),
-      w: Math.round(w * 0.64),
-      h: Math.round(h * 0.77),
+      x: x + Math.round(w * 0.19),
+      y: y + Math.round(h * 0.24),
+      w: Math.round(w * 0.62),
+      h: Math.round(h * 0.74),
     },
     solidForArrows: true,
     mountHeight: 0,
@@ -573,7 +573,7 @@ export function computeScoreBreakdown(
   };
 }
 
-/** Revive Ding economy: 1st = 150 Dings, 2nd = 350 Dings, max 2 revives per run */
+/** Revive DING economy: single use per run at elevated threshold (500 DING) */
 export function getNextReviveCost(revivesUsed: number): number | null {
   if (revivesUsed < 0 || revivesUsed >= REVIVE_CONFIG.MAX_REVIVES) return null;
   return REVIVE_CONFIG.COSTS[revivesUsed];

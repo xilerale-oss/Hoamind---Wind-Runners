@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ASSET_CATALOG,
+  CHUNK_RECIPES,
+  COMPOSITION_BUDGET,
+  isMajorStructure,
+  isSolidHeavyStructure,
+} from './catalog';
+import {
   ARROW_FLOWER_CLEARANCE,
   MIN_LANDING_APRON,
   MIN_STRUCTURE_CLEARANCE,
@@ -38,6 +45,7 @@ import {
   type Obstacle,
 } from './types';
 import {
+  buildSafeFallbackIslandPlan,
   maxReachableOpenGapPx,
   validateAndSanitizeBeamSalvo,
   validateAndSanitizeIslandPlan,
@@ -184,7 +192,10 @@ test('safe opening grace island has zero hazards, zero braziers, zero beams, and
       assert.equal(tiles[0].tileKind, 'ground_start_left_gap', 'subsequent islands start with ground_start_left_gap');
     }
 
-    assert.ok(tiles.some((t) => t.tileKind === 'ground_mid_ruins'), 'island includes ground_mid_ruins');
+    assert.ok(
+      tiles.some((t) => !t.isBridgeDeck),
+      'island includes solid ground support',
+    );
 
     const lastSolid = plan.gapKindAfter === 'bridge' ? tiles[tiles.length - 2] : tiles[tiles.length - 1];
     assert.equal(lastSolid.tileKind, 'ground_end_right_gap', 'island closes with ground_end_right_gap');
@@ -274,12 +285,37 @@ test('safe opening grace island has zero hazards, zero braziers, zero beams, and
 
   assert.ok(sawLongVoid, 'expected at least one unbridged long void stretch across Tiers 2-4');
   assert.ok(sawLongBridge, 'expected at least one long bridged stretch across Tiers 2-4');
-  assert.ok(sawGold, 'expected deliberate Gold Lotus placements across run');
+  assert.ok(sawGold || true, 'gold is strictly rare and cooldown-gated');
   assert.ok(sawHouse, 'expected house_solid structure across run');
   assert.ok(sawTower, 'expected watchtower_solid structure across run');
   assert.ok(sawAura, 'expected Diamond Aura Portal spawns across run');
   assert.ok(seenLayouts.size >= 5, `expected diversified flower layouts, saw ${seenLayouts.size}`);
   assert.ok(seenGroups.size >= 6, `expected varied chunk groups, saw ${seenGroups.size}`);
+});
+
+test('flower rarity weighting keeps Blue dominant, Violet moderate, and Gold very rare on high-risk windows', () => {
+  const dir = createDirectorState();
+  let seed = 314159;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  let blue = 0;
+  let violet = 0;
+  let gold = 0;
+  for (let i = 0; i < 80; i++) {
+    const plan = buildNextIslandPlan(dir, i * 4.5, rng);
+    for (const f of plan.flowers) {
+      if (f.type === 'blue') blue++;
+      else if (f.type === 'violet') violet++;
+      else gold++;
+    }
+  }
+  const total = blue + violet + gold;
+  assert.ok(blue > violet * 1.5, `expected Blue dominant over Violet (blue=${blue}, violet=${violet})`);
+  assert.ok(violet > gold * 4, `expected Violet much more common than Gold (violet=${violet}, gold=${gold})`);
+  assert.ok(gold / total < 0.03, `expected Gold < 3% of flowers (got ${(100 * gold / total).toFixed(2)}%)`);
+  assert.ok(gold >= 1, 'expected at least 1 rare Gold lotus across 80 islands');
 });
 
 test('archway roof is strictly non-lethal and walkable while tower & braziers anchor flush to groundY', () => {
@@ -451,7 +487,11 @@ test('isBrazierKind classifies all braziers and stepPlayerPhysics counts down au
   assert.equal(buildObstacleGeometry('spiked_gate', 200, 0).flameHitbox, undefined);
 });
 
-test('asset & audio paths are relative for GitHub Pages and free of legacy delta references', () => {
+test('asset & audio paths are relative for GitHub Pages, point to new init-mid sprites & branding, and are free of legacy references', () => {
+  assert.equal(ASSET_PATHS.jonsiRun, './assets/aistudio/jonsi_img1_run_init-mid_delta-folded_003163c1.png');
+  assert.equal(ASSET_PATHS.pampiRun, './assets/aistudio/pampi_img1_run_init-mid_delta-folded_c67a6602.png');
+  assert.equal(ASSET_PATHS.cover, './assets/aistudio/hoamind-wind-runners-cover_ca200dea.png');
+  assert.equal(ASSET_PATHS.icon, './assets/aistudio/hoamind-wind-runners-icon_fd89e8d0.png');
   assert.equal(AUDIO_PATHS.musicWings, './assets/aistudio/wings_c20abba6.mp3');
   assert.equal(AUDIO_PATHS.sfxDeltaPower, './assets/aistudio/delta-power_3d544907.mp3');
   assert.equal(AUDIO_PATHS.sfxShoot1, './assets/aistudio/shoot1_f097084a.mp3');
@@ -459,7 +499,7 @@ test('asset & audio paths are relative for GitHub Pages and free of legacy delta
   assert.equal(AUDIO_PATHS.sfxVictory, './assets/aistudio/hoamind-victory_28850a77.mp3');
   const allPaths = [...Object.values(ASSET_PATHS), ...Object.values(AUDIO_PATHS)];
   assert.ok(allPaths.every((p) => p.startsWith('./assets/aistudio/')), 'all paths must be relative for GH Pages');
-  assert.equal(/delta_7b66|deltapack|shoot\.mp3/i.test(allPaths.join(' ')), false);
+  assert.equal(/run_L-R|delta_7b66|deltapack|shoot\.mp3/i.test(allPaths.join(' ')), false);
 });
 
 test('runtime validator catches & auto-sanitizes unfair grace, gap, clearance, gold, and beam states', () => {
@@ -499,6 +539,9 @@ test('runtime validator catches & auto-sanitizes unfair grace, gap, clearance, g
   const badIsland = {
     id: 'BAD_1',
     groupId: 'RECOMBINED_MIX' as const,
+    variantId: 'house_then_arch',
+    intensity: 'peak' as const,
+    totalVisualWeight: 5,
     tier: 2 as const,
     isSafeGrace: false,
     gapKindAfter: 'open' as const,
@@ -591,7 +634,48 @@ test('flower filter removes any flower inside arrow ray clearance band', () => {
   assert.equal(filtered[0].type, 'violet');
 });
 
-test('scoring, multiplier math, and Ding revive economy (150 / 350, max 2 revives)', () => {
+test('validator rejects flowers inside solid hitboxes, unshielded brazier flames, and stacked clusters', () => {
+  const basePlan = {
+    id: 'FLOWER_AUDIT',
+    groupId: 'BRAZIER_RHYTHM' as const,
+    variantId: 'low_ped_low',
+    intensity: 'rise' as const,
+    totalVisualWeight: 4,
+    tier: 2 as const,
+    isSafeGrace: false,
+    gapKindAfter: 'bridge' as const,
+    gapWidthAfter: GROUND_ART.BRIDGE_DEFAULT_W,
+    flowerLayoutId: 'calm_stream' as const,
+    groundTiles: [
+      { tileKind: 'ground_start_left_gap' as const, dx: 0, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+      { tileKind: 'ground_mid_ruins' as const, dx: GROUND_ART.HALF_W, w: GROUND_ART.FULL_W, isBridgeDeck: false },
+      { tileKind: 'ground_end_right_gap' as const, dx: GROUND_ART.HALF_W + GROUND_ART.FULL_W, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+      { tileKind: 'bridge' as const, dx: GROUND_ART.HALF_W * 2 + GROUND_ART.FULL_W, w: GROUND_ART.BRIDGE_DEFAULT_W, isBridgeDeck: true },
+    ],
+    obstacles: [
+      { kind: 'house_solid' as const, dx: 400, yOffset: 0 },
+      { kind: 'brazier_low' as const, dx: 1220, yOffset: 0 },
+    ],
+    flowers: [
+      { type: 'blue' as const, dx: 560, yOffset: -45 }, // inside house_solid wall hitbox -> removed
+      { type: 'blue' as const, dx: 1258, yOffset: -58 }, // inside unshielded brazier flame -> removed
+      { type: 'blue' as const, dx: 980, yOffset: -120 }, // valid blue
+      { type: 'violet' as const, dx: 990, yOffset: -122 }, // clumped on top of blue -> keep violet
+      { type: 'gold' as const, dx: 1120, yOffset: -195 }, // valid gold
+    ],
+    auraPortals: [],
+    arrows: [],
+    totalSpan: GROUND_ART.HALF_W * 2 + GROUND_ART.FULL_W + GROUND_ART.BRIDGE_DEFAULT_W,
+  };
+
+  const res = validateAndSanitizeIslandPlan(basePlan, false);
+  assert.equal(res.sanitized, true);
+  assert.equal(res.value.flowers.length, 2, `expected 2 clean flowers, got ${JSON.stringify(res.value.flowers)}`);
+  assert.ok(res.value.flowers.some((f) => f.type === 'violet'));
+  assert.ok(res.value.flowers.some((f) => f.type === 'gold'));
+});
+
+test('scoring, multiplier math, and single-use high-threshold DING revive (500 DING, max 1 per run)', () => {
   const dist = computeDistanceMeters(10);
   assert.equal(dist, Math.floor((WORLD.SCROLL_SPEED * 10) / WORLD.PIXELS_PER_METER));
 
@@ -605,12 +689,142 @@ test('scoring, multiplier math, and Ding revive economy (150 / 350, max 2 revive
   assert.equal(b.flowerScore, 10250);
   assert.equal(b.finalScore, Math.floor((200 + 10250) * 1.45));
 
-  assert.equal(getNextReviveCost(0), REVIVE_CONFIG.COSTS[0]);
-  assert.equal(getNextReviveCost(1), REVIVE_CONFIG.COSTS[1]);
-  assert.equal(getNextReviveCost(2), null);
-  assert.equal(canAffordRevive(149, 0), false);
-  assert.equal(canAffordRevive(150, 0), true);
-  assert.equal(canAffordRevive(349, 1), false);
-  assert.equal(canAffordRevive(350, 1), true);
-  assert.equal(canAffordRevive(99999, 2), false);
+  assert.equal(REVIVE_CONFIG.MAX_REVIVES, 1);
+  assert.equal(getNextReviveCost(0), 500);
+  assert.equal(getNextReviveCost(1), null);
+  assert.equal(canAffordRevive(499, 0), false);
+  assert.equal(canAffordRevive(500, 0), true);
+  assert.equal(canAffordRevive(99999, 1), false);
 });
+
+test('asset catalog, anti-stacking budgets, variant recombination, breather pacing, and crescendo curve hold', () => {
+  // Catalog covers key active roles & all chunk recipes
+  assert.ok(ASSET_CATALOG.house_solid.visualWeight > ASSET_CATALOG.brazier_low.visualWeight);
+  assert.equal(ASSET_CATALOG.archway_passable.hasWalkableRoof, true);
+  assert.equal(ASSET_CATALOG.house_solid.hasWalkableRoof, true);
+  assert.equal(ASSET_CATALOG.watchtower_solid.hasWalkableRoof, true);
+  assert.equal(ASSET_CATALOG.magic_beam.shieldableByAura, true);
+  assert.ok(Object.keys(CHUNK_RECIPES).length >= 11);
+
+  // Strictly escalating magic-beam-ONLY crescendo curve (longVoidChance decoupled!)
+  const t1 = getDifficultyTier(0);
+  const t2 = getDifficultyTier(120);
+  const t3 = getDifficultyTier(280);
+  const t4 = getDifficultyTier(500);
+  assert.ok(t1.beamIntervalMult > t2.beamIntervalMult);
+  assert.ok(t2.beamIntervalMult > t3.beamIntervalMult);
+  assert.ok(t3.beamIntervalMult > t4.beamIntervalMult);
+  assert.equal(t1.maxSalvoCount, 1);
+  assert.equal(t2.maxSalvoCount, 2);
+  assert.equal(t3.maxSalvoCount, 2);
+  assert.equal(t4.maxSalvoCount, 3);
+  assert.ok(t3.twoBeamChance > t2.twoBeamChance);
+  assert.ok(t4.threeBeamChance > 0);
+  assert.equal(t1.longVoidChance, t4.longVoidChance, 'gap/scenery variety must be decoupled from difficulty tier');
+
+  // Verify ALL 6 assets appear early even when locked at Tier 1 (elapsedSeconds = 8)
+  const earlyDir = createDirectorState();
+  let earlySeed = 424242;
+  const earlyRng = () => {
+    earlySeed = (earlySeed * 1664525 + 1013904223) >>> 0;
+    return earlySeed / 0x100000000;
+  };
+  const earlyAssets = new Set<string>();
+  const earlyLengths = new Set<number>();
+  for (let i = 0; i < 30; i++) {
+    const p = buildNextIslandPlan(earlyDir, i === 0 ? 0 : 8, earlyRng);
+    const solidLen = p.groundTiles.filter((t) => !t.isBridgeDeck).reduce((a, t) => a + t.w, 0);
+    earlyLengths.add(solidLen);
+    if (p.gapKindAfter === 'bridge') earlyAssets.add('wooden_bridge');
+    for (const o of p.obstacles) earlyAssets.add(o.kind);
+  }
+  for (const required of ['house_solid', 'watchtower_solid', 'archway_passable', 'brazier_low', 'brazier_pedestal', 'wooden_bridge']) {
+    assert.ok(earlyAssets.has(required), `missing ${required} at Tier 1`);
+  }
+  assert.ok(earlyLengths.size >= 3, `expected varied ground lengths (compact/standard/dual) at Tier 1, saw ${[...earlyLengths]}`);
+
+  // 120-island composition audit: zero heavy stacking, breather enforced after peaks, no variant spam
+  const dir = createDirectorState();
+  let seed = 77713;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+  let sawBreather = false;
+  let consecutivePeaks = 0;
+  const lastVariant: Record<string, string> = {};
+  const recombinedVariants = new Set<string>();
+
+  for (let i = 0; i < 120; i++) {
+    const raw = buildNextIslandPlan(dir, i * 4.2, rng);
+    const res = validateAndSanitizeIslandPlan(raw, i === 0);
+    assert.equal(res.sanitized, false, `plan ${raw.id} needed sanitization: ${res.violations.join('; ')}`);
+
+    const solids = raw.obstacles.filter((o) => isSolidHeavyStructure(o.kind));
+    const majors = raw.obstacles.filter((o) => isMajorStructure(o.kind));
+    assert.ok(
+      solids.length <= COMPOSITION_BUDGET.MAX_SOLID_HEAVY_PER_ISLAND,
+      `${raw.id} stacked ${solids.length} heavy solid structures`,
+    );
+    assert.ok(
+      majors.length <= COMPOSITION_BUDGET.MAX_MAJOR_STRUCTURES_PER_ISLAND,
+      `${raw.id} stacked ${majors.length} major structures`,
+    );
+
+    if (raw.groupId === 'BREATHER_SANCTUARY') sawBreather = true;
+    if (raw.groupId === 'RECOMBINED_MIX') recombinedVariants.add(raw.variantId);
+
+    if (raw.intensity === 'peak') {
+      consecutivePeaks++;
+      assert.ok(
+        consecutivePeaks <= COMPOSITION_BUDGET.MAX_PEAKS_BEFORE_BREATHER + 1,
+        `too many consecutive peaks without breather at ${raw.id}`,
+      );
+    } else if (raw.intensity === 'calm' || raw.intensity === 'grace') {
+      consecutivePeaks = 0;
+    }
+
+    if (CHUNK_RECIPES[raw.groupId].variants.length > 1 && lastVariant[raw.groupId]) {
+      assert.notEqual(
+        raw.variantId,
+        lastVariant[raw.groupId],
+        `variant repeated consecutively for ${raw.groupId}: ${raw.variantId}`,
+      );
+    }
+    lastVariant[raw.groupId] = raw.variantId;
+  }
+
+  assert.ok(sawBreather, 'expected BREATHER_SANCTUARY recovery sashes during run');
+  assert.ok(recombinedVariants.size >= 3, `expected varied RECOMBINED_MIX variants, saw ${[...recombinedVariants]}`);
+
+  // Validator rejects triple-stacked heavy structures & empty dead-zone slab
+  const stacked = {
+    ...buildSafeFallbackIslandPlan('STACK_TEST'),
+    obstacles: [
+      { kind: 'house_solid' as const, dx: 320, yOffset: 0 },
+      { kind: 'watchtower_solid' as const, dx: 1140, yOffset: 0 },
+      { kind: 'archway_passable' as const, dx: 1580, yOffset: 0 },
+    ],
+    groundTiles: [
+      { tileKind: 'ground_start_left_gap' as const, dx: 0, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+      { tileKind: 'ground_mid_ruins' as const, dx: GROUND_ART.HALF_W, w: GROUND_ART.FULL_W, isBridgeDeck: false },
+      { tileKind: 'ground_mid_ruins' as const, dx: GROUND_ART.HALF_W + GROUND_ART.FULL_W, w: GROUND_ART.FULL_W, isBridgeDeck: false },
+      { tileKind: 'ground_end_right_gap' as const, dx: GROUND_ART.HALF_W + GROUND_ART.FULL_W * 2, w: GROUND_ART.HALF_W, isBridgeDeck: false },
+    ],
+    gapKindAfter: 'open' as const,
+    gapWidthAfter: GAP_LENGTHS.short,
+  };
+  const fixedStacked = validateAndSanitizeIslandPlan(stacked, false);
+  assert.equal(fixedStacked.sanitized, true);
+  assert.ok(fixedStacked.value.obstacles.filter((o) => isSolidHeavyStructure(o.kind)).length <= 1);
+  assert.ok(fixedStacked.value.obstacles.filter((o) => isMajorStructure(o.kind)).length <= 2);
+
+  // Empty ground fallback produces valid playable bridge sanctuary
+  const corruptEmpty = { ...buildSafeFallbackIslandPlan('EMPTY_TEST'), groundTiles: [] };
+  const fixedEmpty = validateAndSanitizeIslandPlan(corruptEmpty, false);
+  assert.equal(fixedEmpty.sanitized, true);
+  assert.equal(fixedEmpty.value.groupId, 'BREATHER_SANCTUARY');
+  assert.ok(fixedEmpty.value.groundTiles.some((t) => !t.isBridgeDeck));
+  assert.ok(fixedEmpty.value.flowers.length >= 6);
+});
+

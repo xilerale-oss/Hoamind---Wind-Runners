@@ -208,6 +208,7 @@ function drawGroundSegment(ctx: CanvasRenderingContext2D, seg: GroundSegment): v
   }
 }
 
+/** Controlled warm flickering ambient glow (strictly visual, outside collision hitboxes) */
 function drawBrazierGlow(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -216,16 +217,69 @@ function drawBrazierGlow(
   time: number,
   phase: number,
 ): void {
-  const pulse = 1 + Math.sin(time * 11 + phase) * 0.14;
+  const pulse = 1 + Math.sin(time * 8.5 + phase) * 0.1 + Math.sin(time * 17.3 + phase * 1.9) * 0.05;
   const r = radius * pulse;
   const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
-  grad.addColorStop(0, 'rgba(255, 224, 128, 0.36)');
-  grad.addColorStop(0.5, 'rgba(255, 136, 38, 0.16)');
-  grad.addColorStop(1, 'rgba(255, 110, 20, 0)');
+  grad.addColorStop(0, 'rgba(255, 198, 92, 0.28)');
+  grad.addColorStop(0.48, 'rgba(255, 128, 32, 0.13)');
+  grad.addColorStop(1, 'rgba(255, 96, 16, 0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(cx, cy, r, 0, Math.PI * 2);
   ctx.fill();
+}
+
+/**
+ * Animated brazier flame renderer decoupled from the stone bowl sprite:
+ * organic horizontal wave sway, breathing vertical/horizontal scale, subtle embers,
+ * and strictly controlled warm halo. Never affects collision hitboxes.
+ */
+function drawAnimatedBrazierFlame(
+  ctx: CanvasRenderingContext2D,
+  sheet: HTMLImageElement,
+  crop: { sx: number; sy: number; sw: number; sh: number },
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  splitFrac: number,
+  time: number,
+  phase: number,
+  glowRadius: number,
+): void {
+  const flameSrcH = Math.round(crop.sh * splitFrac);
+  const flameDstH = Math.round(h * splitFrac);
+  const anchorX = x + w * 0.5;
+  const anchorY = y + flameDstH;
+
+  // Flickering organic sway & breathing scale (purely visual)
+  const sway =
+    Math.sin(time * 7.8 + phase) * 0.08 + Math.sin(time * 15.6 + phase * 2.1) * 0.035;
+  const scaleX = 1 + Math.sin(time * 11.2 + phase * 1.3) * 0.065;
+  const scaleY = 1 + Math.sin(time * 9.4 + phase * 0.7) * 0.11 + Math.cos(time * 18.1 + phase) * 0.04;
+
+  // Controlled ambient glow behind animated flame
+  drawBrazierGlow(ctx, anchorX + sway * 16, anchorY - flameDstH * 0.52, glowRadius, time, phase);
+
+  // Render illustrated flame with bottom-center pivot so base stays flush on stone rim
+  ctx.save();
+  ctx.translate(anchorX, anchorY);
+  ctx.transform(1, 0, sway, 1, 0, 0); // natural breeze shear at flame tip
+  ctx.scale(scaleX, scaleY);
+  ctx.drawImage(sheet, crop.sx, crop.sy, crop.sw, flameSrcH, -w * 0.5, -flameDstH, w, flameDstH);
+  ctx.restore();
+
+  // Subtle living amber sparks drifting upward
+  for (let s = 0; s < 2; s++) {
+    const t = ((time * (0.95 + s * 0.25) + phase * 0.37 + s * 0.52) % 1);
+    const sx = anchorX + Math.sin(t * 7 + phase + s * 2.4) * (w * 0.14) - t * 6;
+    const sy = anchorY - flameDstH * 0.45 - t * (flameDstH * 0.9 + 10);
+    const alpha = Math.sin(t * Math.PI) * 0.72;
+    ctx.fillStyle = s === 0 ? `rgba(255, 224, 130, ${alpha})` : `rgba(255, 148, 48, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 1.5 + (1 - t) * 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 /** Draw solid obstacles & the back layer of passable archways using user's illustrated sprite sheets */
@@ -278,36 +332,29 @@ function drawObstacleBack(ctx: CanvasRenderingContext2D, obs: Obstacle, time: nu
     const sheet = sprites?.sheet_low_brazier_pedestal_brazier;
     if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
     const c = MAP_CROPS.low_brazier;
+    const splitFrac = 0.46;
+    const bowlSrcY = c.sy + Math.round(c.sh * splitFrac);
+    const bowlSrcH = c.sh - Math.round(c.sh * splitFrac);
+    const bowlDstY = y + Math.round(obs.h * splitFrac);
+    const bowlDstH = obs.h - Math.round(obs.h * splitFrac);
     ctx.fillStyle = 'rgba(20, 18, 28, 0.30)';
     ctx.beginPath();
     ctx.ellipse(x + obs.w * 0.5, gy + 1, obs.w * 0.38, 5, 0, 0, Math.PI * 2);
     ctx.fill();
-    if (obs.flameExtinguished) {
-      // Flame quenched by Diamond Aura — solid stone bowl stays intact & lethal!
-      const cutFrac = 0.46;
-      const srcY = c.sy + Math.round(c.sh * cutFrac);
-      const srcH = c.sh - Math.round(c.sh * cutFrac);
-      const dstY = y + Math.round(obs.h * cutFrac);
-      const dstH = obs.h - Math.round(obs.h * cutFrac);
-      ctx.drawImage(sheet, c.sx, srcY, c.sw, srcH, x, dstY, obs.w, dstH);
-      const puff = ctx.createRadialGradient(
-        x + obs.w * 0.5,
-        dstY - 2,
-        2,
-        x + obs.w * 0.5,
-        dstY - 2,
-        26,
-      );
-      puff.addColorStop(0, 'rgba(155, 248, 255, 0.42)');
-      puff.addColorStop(1, 'rgba(155, 248, 255, 0)');
+    // Draw animated flame behind/anchored cleanly at rim unless quenched by Diamond Aura
+    if (!obs.flameExtinguished) {
+      drawAnimatedBrazierFlame(ctx, sheet, c, x, y, obs.w, obs.h, splitFrac, time, obs.animPhase, 38);
+    } else {
+      const puff = ctx.createRadialGradient(x + obs.w * 0.5, bowlDstY - 2, 2, x + obs.w * 0.5, bowlDstY - 2, 24);
+      puff.addColorStop(0, 'rgba(192, 132, 252, 0.36)');
+      puff.addColorStop(1, 'rgba(126, 34, 206, 0)');
       ctx.fillStyle = puff;
       ctx.beginPath();
-      ctx.arc(x + obs.w * 0.5, dstY - 2, 26, 0, Math.PI * 2);
+      ctx.arc(x + obs.w * 0.5, bowlDstY - 2, 24, 0, Math.PI * 2);
       ctx.fill();
-      return;
     }
-    drawBrazierGlow(ctx, x + obs.w * 0.5, y + obs.h * 0.34, 48, time, obs.animPhase);
-    ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
+    // Always draw solid stone bowl in front so flame emerges from inside the brazier
+    ctx.drawImage(sheet, c.sx, bowlSrcY, c.sw, bowlSrcH, x, bowlDstY, obs.w, bowlDstH);
     return;
   }
 
@@ -315,36 +362,27 @@ function drawObstacleBack(ctx: CanvasRenderingContext2D, obs: Obstacle, time: nu
     const sheet = sprites?.sheet_low_brazier_pedestal_brazier;
     if (!sheet || !sheet.complete || sheet.naturalWidth === 0) return;
     const c = MAP_CROPS.pedestal_brazier;
+    const splitFrac = 0.235;
+    const baseSrcY = c.sy + Math.round(c.sh * splitFrac);
+    const baseSrcH = c.sh - Math.round(c.sh * splitFrac);
+    const baseDstY = y + Math.round(obs.h * splitFrac);
+    const baseDstH = obs.h - Math.round(obs.h * splitFrac);
     ctx.fillStyle = 'rgba(20, 18, 28, 0.32)';
     ctx.beginPath();
     ctx.ellipse(x + obs.w * 0.5, gy + 2, obs.w * 0.42, 6, 0, 0, Math.PI * 2);
     ctx.fill();
-    if (obs.flameExtinguished) {
-      // Flame quenched by Diamond Aura — solid stone pedestal stays intact & lethal!
-      const cutFrac = 0.24;
-      const srcY = c.sy + Math.round(c.sh * cutFrac);
-      const srcH = c.sh - Math.round(c.sh * cutFrac);
-      const dstY = y + Math.round(obs.h * cutFrac);
-      const dstH = obs.h - Math.round(obs.h * cutFrac);
-      ctx.drawImage(sheet, c.sx, srcY, c.sw, srcH, x, dstY, obs.w, dstH);
-      const puff = ctx.createRadialGradient(
-        x + obs.w * 0.5,
-        dstY - 4,
-        2,
-        x + obs.w * 0.5,
-        dstY - 4,
-        30,
-      );
-      puff.addColorStop(0, 'rgba(155, 248, 255, 0.44)');
-      puff.addColorStop(1, 'rgba(155, 248, 255, 0)');
+    if (!obs.flameExtinguished) {
+      drawAnimatedBrazierFlame(ctx, sheet, c, x, y, obs.w, obs.h, splitFrac, time, obs.animPhase, 44);
+    } else {
+      const puff = ctx.createRadialGradient(x + obs.w * 0.5, baseDstY - 4, 2, x + obs.w * 0.5, baseDstY - 4, 26);
+      puff.addColorStop(0, 'rgba(192, 132, 252, 0.38)');
+      puff.addColorStop(1, 'rgba(126, 34, 206, 0)');
       ctx.fillStyle = puff;
       ctx.beginPath();
-      ctx.arc(x + obs.w * 0.5, dstY - 4, 30, 0, Math.PI * 2);
+      ctx.arc(x + obs.w * 0.5, baseDstY - 4, 26, 0, Math.PI * 2);
       ctx.fill();
-      return;
     }
-    drawBrazierGlow(ctx, x + obs.w * 0.5, y + obs.h * 0.16, 56, time, obs.animPhase);
-    ctx.drawImage(sheet, c.sx, c.sy, c.sw, c.sh, x, y, obs.w, obs.h);
+    ctx.drawImage(sheet, c.sx, baseSrcY, c.sw, baseSrcH, x, baseDstY, obs.w, baseDstH);
   }
 }
 
@@ -559,7 +597,7 @@ function drawFlowers(ctx: CanvasRenderingContext2D, flowers: Flower[], time: num
   }
 }
 
-/** Collectible Diamond Aura Portal (aegis_diamond_portal) — grants 5s beam & brazier immunity */
+/** Collectible Diamond Aura Portal — neon violet (#C084FC / #7E22CE) rim, contained halo, translucent center */
 function drawAuraPortals(
   ctx: CanvasRenderingContext2D,
   portals: AuraPortal[],
@@ -569,8 +607,8 @@ function drawAuraPortals(
     const p = portals[i];
     if (!p.active || p.x < -90 || p.x > WORLD.WIDTH + 90) continue;
 
-    const bob = Math.sin(time * 4.2 + p.phase) * 7;
-    const pulse = 0.86 + Math.sin(time * 6.5 + p.phase) * 0.14;
+    const bob = Math.sin(time * 4.0 + p.phase) * 6;
+    const pulse = 0.9 + Math.sin(time * 5.8 + p.phase) * 0.1;
     const px = p.x;
     const py = p.y + bob;
     const r = p.radius * pulse;
@@ -578,68 +616,70 @@ function drawAuraPortals(
     ctx.save();
     ctx.translate(px, py);
 
-    // Wide translucent cyan-violet halo
-    const halo = ctx.createRadialGradient(0, 0, 4, 0, 0, r * 1.9);
-    halo.addColorStop(0, 'rgba(220, 252, 255, 0.58)');
-    halo.addColorStop(0.4, 'rgba(92, 226, 255, 0.34)');
-    halo.addColorStop(0.72, 'rgba(176, 108, 255, 0.22)');
-    halo.addColorStop(1, 'rgba(120, 200, 255, 0)');
+    // Contained neon violet ambient halo (no white cream blowout)
+    const halo = ctx.createRadialGradient(0, 0, r * 0.25, 0, 0, r * 1.48);
+    halo.addColorStop(0, 'rgba(192, 132, 252, 0.22)');
+    halo.addColorStop(0.55, 'rgba(126, 34, 206, 0.26)');
+    halo.addColorStop(1, 'rgba(126, 34, 206, 0)');
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2);
+    ctx.arc(0, 0, r * 1.48, 0, Math.PI * 2);
     ctx.fill();
 
-    // Outer translucent spinning diamond frame
+    // Outer neon violet diamond portal rim with translucent center
     ctx.save();
-    ctx.rotate(Math.sin(time * 1.8 + p.phase) * 0.14);
+    ctx.rotate(Math.sin(time * 1.8 + p.phase) * 0.12);
+    const rx = r * 0.92;
+    const ry = r * 1.18;
+
     ctx.beginPath();
-    ctx.moveTo(0, -r * 1.18);
-    ctx.lineTo(r * 0.92, 0);
-    ctx.lineTo(0, r * 1.18);
-    ctx.lineTo(-r * 0.92, 0);
+    ctx.moveTo(0, -ry);
+    ctx.lineTo(rx, 0);
+    ctx.lineTo(0, ry);
+    ctx.lineTo(-rx, 0);
     ctx.closePath();
-    const fillGrad = ctx.createLinearGradient(-r, -r, r, r);
-    fillGrad.addColorStop(0, 'rgba(166, 248, 255, 0.42)');
-    fillGrad.addColorStop(0.5, 'rgba(232, 180, 255, 0.32)');
-    fillGrad.addColorStop(1, 'rgba(104, 212, 255, 0.48)');
+
+    const fillGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, ry);
+    fillGrad.addColorStop(0, 'rgba(126, 34, 206, 0.06)');
+    fillGrad.addColorStop(0.68, 'rgba(126, 34, 206, 0.22)');
+    fillGrad.addColorStop(1, 'rgba(192, 132, 252, 0.36)');
     ctx.fillStyle = fillGrad;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(230, 252, 255, 0.95)';
-    ctx.lineWidth = 2.6;
+
+    // Deep violet outer bevel border (#7E22CE) + crisp neon edge (#C084FC)
+    ctx.strokeStyle = '#7E22CE';
+    ctx.lineWidth = 5.2;
+    ctx.stroke();
+    ctx.strokeStyle = '#C084FC';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    // Inner glowing crystal diamond facet
-    const ir = r * 0.62;
+    // Inner counter-facet neon ring keeping center crystal-clear and translucent
+    const irx = rx * 0.60;
+    const iry = ry * 0.60;
     ctx.beginPath();
-    ctx.moveTo(0, -ir * 1.18);
-    ctx.lineTo(ir * 0.92, 0);
-    ctx.lineTo(0, ir * 1.18);
-    ctx.lineTo(-ir * 0.92, 0);
+    ctx.moveTo(0, -iry);
+    ctx.lineTo(irx, 0);
+    ctx.lineTo(0, iry);
+    ctx.lineTo(-irx, 0);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
+    ctx.fillStyle = 'rgba(192, 132, 252, 0.08)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 232, 148, 0.92)';
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.85)';
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // Bright center star cross
-    ctx.fillStyle = '#ffffff';
+    // Delicate violet star core glint (subtle, non-whiteout)
+    ctx.strokeStyle = '#C084FC';
+    ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(0, -ir * 0.65);
-    ctx.lineTo(3.5, 0);
-    ctx.lineTo(0, ir * 0.65);
-    ctx.lineTo(-3.5, 0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(-ir * 0.5, 0);
-    ctx.lineTo(0, -3.2);
-    ctx.lineTo(ir * 0.5, 0);
-    ctx.lineTo(0, 3.2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+    ctx.moveTo(0, -iry * 0.45);
+    ctx.lineTo(0, iry * 0.45);
+    ctx.moveTo(-irx * 0.45, 0);
+    ctx.lineTo(irx * 0.45, 0);
+    ctx.stroke();
 
+    ctx.restore();
     ctx.restore();
   }
 }
@@ -743,10 +783,10 @@ function drawPlayer(
   ctx.restore();
 
   if (player.auraTimer > 0 && player.alive) {
-    // Active 5-second Diamond Aura Portal shield VFX around runner (blinks softly in final 1.2s)
+    // Active 5-second neon violet Diamond Aura shield (#C084FC / #7E22CE) — contained halo, clear character center!
     const expiringSoon = player.auraTimer < 1.2;
     const blink = expiringSoon ? 0.45 + Math.abs(Math.sin(time * 20)) * 0.55 : 1.0;
-    const pulse = 1 + Math.sin(time * 9) * 0.045;
+    const pulse = 1 + Math.sin(time * 8.2) * 0.038;
     const cy = player.y - 44;
     const rx = 44 * pulse;
     const ry = 56 * pulse;
@@ -755,11 +795,21 @@ function drawPlayer(
     ctx.translate(player.x, cy);
     ctx.globalAlpha = blink;
 
-    // Soft translucent cyan-violet energy aura fill
-    const auraGrad = ctx.createRadialGradient(0, 0, 12, 0, 0, ry * 1.15);
-    auraGrad.addColorStop(0, 'rgba(130, 244, 255, 0.08)');
-    auraGrad.addColorStop(0.65, 'rgba(104, 224, 255, 0.24)');
-    auraGrad.addColorStop(1, 'rgba(190, 118, 255, 0.42)');
+    // Contained neon violet halo outside diamond rim
+    const outerHalo = ctx.createRadialGradient(0, 0, rx * 0.72, 0, 0, ry * 1.18);
+    outerHalo.addColorStop(0, 'rgba(126, 34, 206, 0)');
+    outerHalo.addColorStop(0.68, 'rgba(126, 34, 206, 0.22)');
+    outerHalo.addColorStop(1, 'rgba(192, 132, 252, 0)');
+    ctx.fillStyle = outerHalo;
+    ctx.beginPath();
+    ctx.arc(0, 0, ry * 1.18, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Very translucent center glass so PAMPI / JONSI stay sharp and legible
+    const auraGrad = ctx.createRadialGradient(0, 0, 14, 0, 0, ry);
+    auraGrad.addColorStop(0, 'rgba(126, 34, 206, 0.03)');
+    auraGrad.addColorStop(0.72, 'rgba(126, 34, 206, 0.14)');
+    auraGrad.addColorStop(1, 'rgba(192, 132, 252, 0.28)');
     ctx.fillStyle = auraGrad;
     ctx.beginPath();
     ctx.moveTo(0, -ry);
@@ -769,16 +819,19 @@ function drawPlayer(
     ctx.closePath();
     ctx.fill();
 
-    // Crisp luminous outer diamond barrier stroke
-    ctx.strokeStyle = 'rgba(220, 252, 255, 0.92)';
-    ctx.lineWidth = 2.8;
+    // Layered neon violet portal border (#7E22CE base + #C084FC neon edge)
+    ctx.strokeStyle = '#7E22CE';
+    ctx.lineWidth = 4.6;
+    ctx.stroke();
+    ctx.strokeStyle = '#C084FC';
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
-    // Subtle counter-pulsing inner golden-white facet diamond
-    const irx = rx * 0.78;
-    const iry = ry * 0.78;
-    ctx.strokeStyle = 'rgba(255, 232, 148, 0.58)';
-    ctx.lineWidth = 1.4;
+    // Subtle inner facet ring
+    const irx = rx * 0.80;
+    const iry = ry * 0.80;
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.52)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(0, -iry);
     ctx.lineTo(irx, 0);
